@@ -1,4 +1,6 @@
-﻿using Microsoft.IdentityModel.Tokens;
+﻿using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
+using Microsoft.IdentityModel.Tokens;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Helpers;
 using PrivacyGuard.Interfaces.Repositories;
@@ -6,6 +8,7 @@ using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace PrivacyGuard.Services
@@ -14,11 +17,22 @@ namespace PrivacyGuard.Services
     {
         private readonly ITenantRepository _tenantRepository;
         private readonly IConfiguration _configuration;
+        private readonly IAuditService _auditService;
+        private readonly IMemoryCache _cache;
+        private readonly IEmailService _emailService;
 
-        public TenantService(ITenantRepository tenantRepository, IConfiguration configuration)
+        public TenantService(
+            ITenantRepository tenantRepository,
+            IConfiguration configuration,
+            IAuditService auditService,
+            IMemoryCache cache,
+            IEmailService emailService)
         {
             _tenantRepository = tenantRepository;
             _configuration = configuration;
+            _auditService = auditService;
+            _cache = cache;
+            _emailService = emailService;
         }
 
         public async Task<(bool IsSuccess, Guid? OrganizationId, Guid? AdminId, string ErrorMessage)> RegisterTenantAsync(RegisterTenantDto request)
@@ -35,13 +49,12 @@ namespace PrivacyGuard.Services
                 UpdatedAt = currentTime
             };
 
-            
             // 🚨 Nayi company ban rahi hai, toh Default SuperAdmin Role set karo
             var dpoRole = new Role
             {
                 Id = Guid.NewGuid(),
                 OrganizationId = orgId,
-                Name = "SuperAdmin", 
+                Name = "SuperAdmin",
                 Description = "(Full Access)",
                 CreatedAt = currentTime
             };
@@ -55,10 +68,8 @@ namespace PrivacyGuard.Services
                 PhoneNumber = request.AdminPhoneNumber,
                 PasswordHash = PasswordHelper.Hash(request.AdminPassword),
 
-
                 RoleId = dpoRole.Id,
                 UserRole = dpoRole,
-
 
                 IsActive = true,
                 CreatedAt = currentTime,
@@ -78,8 +89,143 @@ namespace PrivacyGuard.Services
             }
         }
 
-      
+        // STEP 1: Password / Org / User validate karke 6-digit OTP email par bhejna
+        public async Task<(bool IsSuccess, string Message)> InitiateLoginOtpAsync(LoginDto request)
+        {
+            var normalizedEmail = request.Email.Trim();
+            var validation = await ValidateCredentialsAsync(normalizedEmail, request.Password);
 
+            if (!validation.IsValid)
+                return (false, validation.ErrorMessage);
+
+            var otp = RandomNumberGenerator.GetInt32(100000, 999999).ToString();
+            var cacheKey = GetOtpCacheKey(normalizedEmail);
+
+            _cache.Set(cacheKey, otp, TimeSpan.FromMinutes(5));
+            await _emailService.SendOtpEmailAsync(normalizedEmail, otp);
+
+            return (true, "OTP sent to your email address. Valid for 5 minutes.");
+        }
+
+        // STEP 2: OTP verify karke rehash upgrade, JWT token aur audit log generate karna
+        public async Task<(bool IsSuccess, string Token, string ErrorMessage)> VerifyOtpAndLoginAsync(VerifyOtpDto request, string? loginIp)
+        {
+            var normalizedEmail = request.Email.Trim();
+            var cacheKey = GetOtpCacheKey(normalizedEmail);
+
+            if (!_cache.TryGetValue(cacheKey, out string? cachedOtp) || cachedOtp != request.Otp.Trim())
+                return (false, string.Empty, "Invalid or expired OTP");
+
+            _cache.Remove(cacheKey);
+
+            var user = await _tenantRepository.GetUserByEmailAsync(normalizedEmail);
+
+            Guid organizationId;
+            string email;
+            string roleName;
+            string userType;
+            User? internalUser = null;
+            DataPrincipal? dataPrincipal = null;
+
+            var isLegacyDataPrincipalUser =
+                user?.UserRole?.Name.Equals("DataPrincipal", StringComparison.OrdinalIgnoreCase) == true;
+
+            if (user != null && !isLegacyDataPrincipalUser)
+            {
+                if (!user.IsActive)
+                    return (false, string.Empty, "Account is disabled");
+
+                internalUser = user;
+                organizationId = user.OrganizationId;
+                email = user.Email;
+                roleName = user.UserRole?.Name ?? "NoRoleAssigned";
+                userType = "InternalUser";
+            }
+            else
+            {
+                dataPrincipal = await _tenantRepository.GetDataPrincipalByEmailAsync(normalizedEmail);
+                if (dataPrincipal == null)
+                    return (false, string.Empty, "Invalid email or password");
+
+                organizationId = dataPrincipal.OrganizationId;
+                email = dataPrincipal.Email!;
+                roleName = dataPrincipal.Role?.Name ?? "DataPrincipal";
+                userType = "DataPrincipal";
+            }
+
+            if (!await _tenantRepository.IsOrganizationActiveAsync(organizationId))
+                return (false, string.Empty, "Organization account is disabled");
+
+            var identityId = internalUser?.UserId ?? dataPrincipal!.DataPrincipalId;
+            var claims = new List<Claim>
+            {
+                new Claim(ClaimTypes.NameIdentifier, identityId.ToString()),
+                new Claim(ClaimTypes.Email, email),
+                new Claim(ClaimTypes.Role, roleName),
+                new Claim("UserType", userType),
+                new Claim("OrganizationId", organizationId.ToString())
+            };
+
+            // Teammate ka feature: Permissions add karna
+            var permissionsRoleId = internalUser?.RoleId ?? dataPrincipal?.RoleId;
+            var userPermissions = await _tenantRepository.GetPermissionsByRoleIdAsync(permissionsRoleId);
+            if (userPermissions != null && userPermissions.Any())
+            {
+                foreach (var systemName in userPermissions)
+                {
+                    claims.Add(new Claim("Permission", systemName));
+                }
+            }
+
+            // Teammate ka feature: OrgUnitId check
+            if (internalUser?.OrgUnitId.HasValue == true && internalUser.OrgUnitId.Value != Guid.Empty)
+            {
+                claims.Add(new Claim("OrgUnitId", internalUser.OrgUnitId.Value.ToString()));
+            }
+
+            var securityKey = _configuration["JwtSettings:SecurityKey"];
+            if (string.IsNullOrEmpty(securityKey))
+                return (false, string.Empty, "Server Configuration Error: JWT Key is missing.");
+
+            var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(securityKey));
+            var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+
+            double expiryMinutes = 60;
+            if (double.TryParse(_configuration["JwtSettings:ExpiryInMinutes"], out double parsedExpiry))
+            {
+                expiryMinutes = parsedExpiry;
+            }
+            var expiry = DateTime.UtcNow.AddMinutes(expiryMinutes);
+
+            var token = new JwtSecurityToken(
+                issuer: _configuration["JwtSettings:Issuer"],
+                audience: _configuration["JwtSettings:Audience"],
+                claims: claims,
+                expires: expiry,
+                signingCredentials: creds
+            );
+
+            var tokenString = new JwtSecurityTokenHandler().WriteToken(token);
+
+            if (internalUser != null)
+            {
+                internalUser.LastLoginDate = DateTime.UtcNow;
+                internalUser.LastLoginIP = loginIp;
+                await _tenantRepository.UpdateUserAsync(internalUser);
+            }
+
+            await _auditService.RecordAuthenticationEventAsync(
+                identityId,
+                organizationId,
+                email,
+                roleName,
+                loginIp,
+                "Login");
+
+            return (true, tokenString, string.Empty);
+        }
+
+        // Agar purana direct LoginAsync kahin aur call ho raha ho toh compatibility ke liye rakha gaya hai
         public async Task<(bool IsSuccess, string Token, string ErrorMessage)> LoginAsync(LoginDto request, string? loginIp)
         {
             var user = await _tenantRepository.GetUserByEmailAsync(request.Email);
@@ -105,8 +251,6 @@ namespace PrivacyGuard.Services
             {
                 if (!user.IsActive) return (false, string.Empty, "Account is disabled");
 
-                // Purana plain text / kam iterations wala hash ho to ab upgrade kar do
-                // (neeche internalUser.LastLoginDate ke saath UpdateUserAsync isse save kar dega)
                 if (userNeedsRehash)
                     user.PasswordHash = PasswordHelper.Hash(request.Password);
 
@@ -141,7 +285,7 @@ namespace PrivacyGuard.Services
                 roleName = dataPrincipal.Role?.Name ?? "DataPrincipal";
                 userType = "DataPrincipal";
             }
-            // Organization disable ho to koi bhi login nahi kar sakta (staff ya data principal)
+
             if (!await _tenantRepository.IsOrganizationActiveAsync(organizationId))
                 return (false, string.Empty, "Organization account is disabled");
 
@@ -155,9 +299,6 @@ namespace PrivacyGuard.Services
                 new Claim("OrganizationId", organizationId.ToString())
             };
 
-            
-
-            // Teammate ka feature: Permissions add karna
             var permissionsRoleId = internalUser?.RoleId ?? dataPrincipal?.RoleId;
             var userPermissions = await _tenantRepository.GetPermissionsByRoleIdAsync(permissionsRoleId);
             if (userPermissions != null && userPermissions.Any())
@@ -168,13 +309,11 @@ namespace PrivacyGuard.Services
                 }
             }
 
-            // Teammate ka feature: OrgUnitId check
             if (internalUser?.OrgUnitId.HasValue == true && internalUser.OrgUnitId.Value != Guid.Empty)
             {
                 claims.Add(new Claim("OrgUnitId", internalUser.OrgUnitId.Value.ToString()));
             }
 
-            // 2. Ek hi baar Security Key banayenge null check ke sath
             var securityKey = _configuration["JwtSettings:SecurityKey"];
             if (string.IsNullOrEmpty(securityKey)) return (false, string.Empty, "Server Configuration Error: JWT Key is missing.");
 
@@ -205,6 +344,14 @@ namespace PrivacyGuard.Services
                 await _tenantRepository.UpdateUserAsync(internalUser);
             }
 
+            await _auditService.RecordAuthenticationEventAsync(
+                identityId,
+                organizationId,
+                email,
+                roleName,
+                loginIp,
+                "Login");
+
             return (true, tokenString, string.Empty);
         }
 
@@ -212,5 +359,62 @@ namespace PrivacyGuard.Services
         {
             return await _tenantRepository.GetRolesForDropdownAsync(organizationId);
         }
+
+        private async Task<(bool IsValid, string ErrorMessage)> ValidateCredentialsAsync(string email, string password)
+        {
+            var user = await _tenantRepository.GetUserByEmailAsync(email);
+
+            var isLegacyDataPrincipalUser =
+                user?.UserRole?.Name.Equals("DataPrincipal", StringComparison.OrdinalIgnoreCase) == true;
+
+            bool userPasswordOk = false;
+            bool userNeedsRehash = false;
+            if (user != null && !isLegacyDataPrincipalUser)
+            {
+                userPasswordOk = PasswordHelper.Verify(user.PasswordHash, password, out userNeedsRehash);
+            }
+
+            if (user != null && userPasswordOk)
+            {
+                if (!user.IsActive)
+                    return (false, "Account is disabled");
+
+                if (!await _tenantRepository.IsOrganizationActiveAsync(user.OrganizationId))
+                    return (false, "Organization account is disabled");
+
+                if (userNeedsRehash)
+                {
+                    user.PasswordHash = PasswordHelper.Hash(password);
+                    await _tenantRepository.UpdateUserAsync(user);
+                }
+
+                return (true, string.Empty);
+            }
+
+            var dataPrincipal = await _tenantRepository.GetDataPrincipalByEmailAsync(email);
+
+            bool dpPasswordOk = false;
+            bool dpNeedsRehash = false;
+            if (dataPrincipal != null)
+            {
+                dpPasswordOk = PasswordHelper.Verify(dataPrincipal.PasswordHash, password, out dpNeedsRehash);
+            }
+
+            if (dataPrincipal == null || !dpPasswordOk)
+                return (false, "Invalid email or password");
+
+            if (!await _tenantRepository.IsOrganizationActiveAsync(dataPrincipal.OrganizationId))
+                return (false, "Organization account is disabled");
+
+            if (dpNeedsRehash)
+            {
+                dataPrincipal.PasswordHash = PasswordHelper.Hash(password);
+                await _tenantRepository.UpdateDataPrincipalAsync(dataPrincipal);
+            }
+
+            return (true, string.Empty);
+        }
+
+        private static string GetOtpCacheKey(string email) => $"OTP_{email.ToLowerInvariant()}";
     }
 }
