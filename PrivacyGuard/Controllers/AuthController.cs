@@ -42,18 +42,25 @@ namespace PrivacyGuard.Controllers
         [HttpPost("login")]
         public async Task<IActionResult> Login([FromBody] LoginDto request)
         {
-            var loginIp = GetClientIpAddress();
+            var result = await _tenantService.InitiateLoginOtpAsync(request);
+            if (!result.IsSuccess)
+                return Unauthorized(new { message = result.Message });
 
-            var result = await _tenantService.LoginAsync(request, loginIp);
-
-            if (result.IsSuccess)
-            {
-                return Ok(new { Token = result.Token });
-            }
-
-            return Unauthorized(new { Error = result.ErrorMessage });
+            return Ok(new { otpRequired = true, message = result.Message });
         }
 
+
+        [HttpPost("verify-otp")]
+        public async Task<IActionResult> VerifyOtp([FromBody] VerifyOtpDto request)
+        {
+            var loginIp = HttpContext.Connection.RemoteIpAddress?.ToString();
+            var result = await _tenantService.VerifyOtpAndLoginAsync(request, loginIp);
+
+            if (!result.IsSuccess)
+                return Unauthorized(new { message = result.ErrorMessage });
+
+            return Ok(new { token = result.Token });
+        }
 
         [HttpPost("logout")]
         [Authorize] 
