@@ -25,7 +25,7 @@ namespace PrivacyGuard.Services
         {
             var name = dto.Name?.Trim();
             var unitType = dto.UnitType?.Trim();
-            var unitCode = dto.UnitCode?.Trim();
+            var unitCode = NormalizeUnitCode(dto.UnitCode);
 
             if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(unitType) || string.IsNullOrWhiteSpace(unitCode))
                 throw new InvalidOperationException("Name, unit type and unit code are required.");
@@ -40,6 +40,8 @@ namespace PrivacyGuard.Services
                 var parent = await _repository.GetByIdAsync(parentId.Value, organizationId);
                 if (parent == null)
                     throw new InvalidOperationException("Parent org unit not found in this organization.");
+                if (!parent.IsActive)
+                    throw new OrgUnitConflictException("The parent unit is inactive. Activate it first.");
             }
 
             if (!await _repository.IsUnitCodeUniqueAsync(unitCode, organizationId))
@@ -177,7 +179,7 @@ namespace PrivacyGuard.Services
             await EnsureUnitInScopeAsync(organizationId, id, callerRole, callerUnitId);
 
             var name = dto.Name?.Trim();
-            var unitCode = dto.UnitCode?.Trim();
+            var unitCode = NormalizeUnitCode(dto.UnitCode);
 
             if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(unitCode))
                 throw new InvalidOperationException("Name and unit code are required.");
@@ -294,6 +296,14 @@ namespace PrivacyGuard.Services
 
             if (!allowed.Contains(targetUnitId))
                 throw new OrgUnitForbiddenException("You can manage units only within your own branch.");
+        }
+
+        private static string? NormalizeUnitCode(string? unitCode)
+        {
+            var normalized = unitCode?.Trim();
+            return string.IsNullOrWhiteSpace(normalized)
+                ? null
+                : normalized.ToLowerInvariant();
         }
     }
 }

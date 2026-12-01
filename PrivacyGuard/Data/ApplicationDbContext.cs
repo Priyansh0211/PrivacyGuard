@@ -175,6 +175,12 @@ namespace PrivacyGuard.Data
                 .OnDelete(DeleteBehavior.Cascade);
 
             modelBuilder.Entity<GrievanceMessage>()
+                .HasOne(message => message.Grievance)
+                .WithMany(grievance => grievance.Messages)
+                .HasForeignKey(message => message.GrievanceId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<GrievanceMessage>()
                 .HasOne(message => message.Sender)
                 .WithMany()
                 .HasForeignKey(message => message.SenderId)

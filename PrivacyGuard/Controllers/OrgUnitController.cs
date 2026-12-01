@@ -31,10 +31,12 @@ namespace PrivacyGuard.Controllers
             var orgClaim = User.FindFirst("OrganizationId");
             var unitClaim = User.FindFirst("OrgUnitId");
 
-            bool hasOrgId = orgClaim != null && Guid.TryParse(orgClaim.Value, out organizationId);
+            bool hasOrgId = orgClaim != null
+                && Guid.TryParse(orgClaim.Value, out organizationId)
+                && organizationId != Guid.Empty;
             if (unitClaim != null) Guid.TryParse(unitClaim.Value, out orgUnitId);
 
-            return hasOrgId;
+            return hasOrgId && (unitClaim == null || orgUnitId != Guid.Empty);
         }
 
         // Service ke exceptions ko sahi HTTP status me convert karta hai
