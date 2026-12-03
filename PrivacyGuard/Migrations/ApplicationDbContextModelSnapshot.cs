@@ -997,8 +997,6 @@ namespace PrivacyGuard.Migrations
 
             modelBuilder.Entity("PrivacyGuard.Models.GrievanceMessage", b =>
                 {
-                    b.Property<Guid?>("SenderDataPrincipalId")
-                        .HasColumnType("uniqueidentifier");
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
@@ -1016,7 +1014,10 @@ namespace PrivacyGuard.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
-                    b.Property<Guid>("SenderId")
+                    b.Property<Guid?>("SenderDataPrincipalId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("SenderId")
                         .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
@@ -1027,16 +1028,10 @@ namespace PrivacyGuard.Migrations
 
                     b.HasIndex("SenderId");
 
-                    b.ToTable("GrievanceMessages", t => t.HasCheckConstraint(
-                        "CK_GrievanceMessages_ExactlyOneSender",
-                        "([SenderId] IS NOT NULL AND [SenderDataPrincipalId] IS NULL) OR ([SenderId] IS NULL AND [SenderDataPrincipalId] IS NOT NULL)"));
-                    b.HasOne("PrivacyGuard.Models.User", "Sender")
-                        .WithMany()
-                        .HasForeignKey("SenderId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.Navigation("Sender");
-                    b.Navigation("Grievance");
+                    b.ToTable("GrievanceMessages", t =>
+                        {
+                            t.HasCheckConstraint("CK_GrievanceMessages_ExactlyOneSender", "([SenderId] IS NOT NULL AND [SenderDataPrincipalId] IS NULL) OR ([SenderId] IS NULL AND [SenderDataPrincipalId] IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("PrivacyGuard.Models.Notice", b =>
@@ -1191,7 +1186,8 @@ namespace PrivacyGuard.Migrations
 
                     b.Property<string>("Name")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
 
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uniqueidentifier");
@@ -1201,11 +1197,13 @@ namespace PrivacyGuard.Migrations
 
                     b.Property<string>("UnitCode")
                         .IsRequired()
-                        .HasColumnType("nvarchar(450)");
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
 
                     b.Property<string>("UnitType")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
 
                     b.HasKey("Id");
 
@@ -1820,14 +1818,14 @@ namespace PrivacyGuard.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("PrivacyGuard.Models.User", "Sender")
-                        .WithMany()
-                        .HasForeignKey("SenderId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
                     b.HasOne("PrivacyGuard.Models.DataPrincipal", "SenderDataPrincipal")
                         .WithMany()
                         .HasForeignKey("SenderDataPrincipalId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("PrivacyGuard.Models.User", "Sender")
+                        .WithMany()
+                        .HasForeignKey("SenderId")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Grievance");
