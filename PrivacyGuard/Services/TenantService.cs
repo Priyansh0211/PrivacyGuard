@@ -39,6 +39,13 @@ namespace PrivacyGuard.Services
         {
             var currentTime = DateTime.UtcNow;
 
+            var checkEmailandOrg = await _tenantRepository.getCheck(request.AdminEmail, request.OrganizationName);
+
+            if(checkEmailandOrg != null)
+            {
+                return (false, null, null, "Email and Organization Name already exists.");
+            }
+
             var orgId = Guid.NewGuid();
             var newOrg = new Organization
             {
@@ -190,12 +197,13 @@ namespace PrivacyGuard.Services
             var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(securityKey));
             var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
-            double expiryMinutes = 60;
-            if (double.TryParse(_configuration["JwtSettings:ExpiryInMinutes"], out double parsedExpiry))
+            //double expiryMinutes = 60;
+            double expiryDay = 7;
+            if (double.TryParse(_configuration["JwtSettings:ExpiryInDays"], out double parsedExpiry))
             {
-                expiryMinutes = parsedExpiry;
+                expiryDay = parsedExpiry;
             }
-            var expiry = DateTime.UtcNow.AddMinutes(expiryMinutes);
+            var expiry = DateTime.UtcNow.AddDays(expiryDay);
 
             var token = new JwtSecurityToken(
                 issuer: _configuration["JwtSettings:Issuer"],
