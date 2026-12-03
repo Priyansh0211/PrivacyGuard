@@ -66,7 +66,7 @@ namespace PrivacyGuard.Controllers
                 HttpOnly = true,
                 Secure = isHttps,
                 SameSite = isHttps ? SameSiteMode.None : SameSiteMode.Lax,
-                Expires = DateTimeOffset.UtcNow.AddHours(2),
+                Expires = DateTimeOffset.UtcNow.AddDays(7),
                 IsEssential = true,
                 Path = "/"
             };
@@ -87,8 +87,15 @@ namespace PrivacyGuard.Controllers
             var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
             var email = User.FindFirstValue(ClaimTypes.Email);
             var role = User.FindFirstValue(ClaimTypes.Role);
-            var orgId = User.FindFirstValue("OrganizationId");
             var userType = User.FindFirstValue("UserType");
+            var orgId = User.FindFirstValue("OrganizationId");
+            var orgUnitId = User.FindFirstValue("OrgUnitId");
+
+            var permissions = User.FindAll("Permission")
+                .Select(c => c.Value)
+                .Where(v => !string.IsNullOrWhiteSpace(v))
+                .Distinct()
+                .ToList();
 
             return Ok(new
             {
@@ -97,7 +104,9 @@ namespace PrivacyGuard.Controllers
                 email,
                 role,
                 userType,
-                organizationId = orgId
+                organizationId = orgId,
+                orgUnitId,
+                permissions
             });
         }
 
@@ -164,6 +173,26 @@ namespace PrivacyGuard.Controllers
             }
 
             return remoteIpAddress?.ToString();
+        }
+
+        [HttpPost("forgot-password")]
+        public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordDto request)
+        {
+            var result = await _tenantService.SendForgotPasswordOtpAsync(request);
+            if (!result.IsSuccess)
+                return BadRequest(new { message = result.Message });
+
+            return Ok(new { otpRequired = true, message = result.Message });
+        }
+
+        [HttpPost("reset-password")]
+        public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordDto request)
+        {
+            var result = await _tenantService.ResetPasswordAsync(request, GetClientIpAddress());
+            if (!result.IsSuccess)
+                return BadRequest(new { message = result.Message });
+
+            return Ok(new { success = true, message = result.Message });
         }
     }
 }

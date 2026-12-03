@@ -39,7 +39,7 @@ namespace PrivacyGuard.Data
             string action,
             CancellationToken cancellationToken = default)
         {
-            if (action is not ("Login" or "Logout"))
+            if (action is not ("Login" or "Logout" or "PasswordReset"))
             {
                 throw new ArgumentException("Authentication audit action must be Login or Logout.", nameof(action));
             }
