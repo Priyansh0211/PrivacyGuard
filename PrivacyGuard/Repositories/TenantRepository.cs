@@ -111,5 +111,11 @@ namespace PrivacyGuard.Repositories
                 })
                 .ToListAsync();
         }
+
+        public async Task<User> getCheck(string AdminEmail, string OrganizationName)
+        {
+            var result = await _context.Users.Where(e => (e.Email == AdminEmail) && (e.Organization.Name == OrganizationName)).FirstOrDefaultAsync();
+            return result;
+        }
     }
 }

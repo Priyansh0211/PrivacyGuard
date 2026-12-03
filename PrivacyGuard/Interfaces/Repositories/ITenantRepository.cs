@@ -13,6 +13,7 @@ namespace PrivacyGuard.Interfaces.Repositories
         Task<bool> IsOrganizationActiveAsync(Guid organizationId);
         Task<List<string>> GetPermissionsByRoleIdAsync(Guid? roleId);
         Task<List<RoleDropdownDto>> GetRolesForDropdownAsync(Guid organizationId);
+        Task<User> getCheck(string AdminEmail, string OrganizationName);
 
     }
 }
