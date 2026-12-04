@@ -128,9 +128,11 @@ namespace PrivacyGuard.Services
             var user = await _tenantRepository.GetUserByEmailAsync(normalizedEmail);
 
             Guid organizationId;
+            string name;
             string email;
             string roleName;
             string userType;
+            string orgName;
             User? internalUser = null;
             DataPrincipal? dataPrincipal = null;
 
@@ -142,11 +144,16 @@ namespace PrivacyGuard.Services
                 if (!user.IsActive)
                     return (false, string.Empty, "Account is disabled");
 
+                if (user.Organization == null)
+                    return (false, string.Empty, "Organization not found for this account");
+
                 internalUser = user;
                 organizationId = user.OrganizationId;
                 email = user.Email;
                 roleName = user.UserRole?.Name ?? "NoRoleAssigned";
                 userType = "InternalUser";
+                name = user.FullName;
+                orgName = user.Organization.Name;
             }
             else
             {
@@ -154,10 +161,15 @@ namespace PrivacyGuard.Services
                 if (dataPrincipal == null)
                     return (false, string.Empty, "Invalid email or password");
 
+                if (dataPrincipal.Organization == null)
+                    return (false, string.Empty, "Organization not found for this account");
+
                 organizationId = dataPrincipal.OrganizationId;
                 email = dataPrincipal.Email!;
                 roleName = dataPrincipal.Role?.Name ?? "DataPrincipal";
                 userType = "DataPrincipal";
+                name = dataPrincipal.FullName;
+                orgName = dataPrincipal.Organization.Name;
             }
 
             if (!await _tenantRepository.IsOrganizationActiveAsync(organizationId))
@@ -170,7 +182,9 @@ namespace PrivacyGuard.Services
                 new Claim(ClaimTypes.Email, email),
                 new Claim(ClaimTypes.Role, roleName),
                 new Claim("UserType", userType),
-                new Claim("OrganizationId", organizationId.ToString())
+                new Claim("OrganizationId", organizationId.ToString()),
+                new Claim(ClaimTypes.Name,name),
+                new Claim("OrgName", orgName)
             };
 
             // Teammate ka feature: Permissions add karna
@@ -244,6 +258,8 @@ namespace PrivacyGuard.Services
             string userType;
             User? internalUser = null;
             DataPrincipal? dataPrincipal = null;
+            string name;
+            string orgName; 
 
             var isLegacyDataPrincipalUser =
                 user?.UserRole?.Name.Equals("DataPrincipal", StringComparison.OrdinalIgnoreCase) == true;
@@ -267,6 +283,8 @@ namespace PrivacyGuard.Services
                 email = user.Email;
                 roleName = user.UserRole?.Name ?? "NoRoleAssigned";
                 userType = "InternalUser";
+                name = user.FullName;
+                orgName = user.Organization.Name;
             }
             else
             {
@@ -292,6 +310,8 @@ namespace PrivacyGuard.Services
                 email = dataPrincipal.Email!;
                 roleName = dataPrincipal.Role?.Name ?? "DataPrincipal";
                 userType = "DataPrincipal";
+                name = dataPrincipal.FullName;
+                orgName = dataPrincipal.Organization.Name;
             }
 
             if (!await _tenantRepository.IsOrganizationActiveAsync(organizationId))
@@ -304,8 +324,11 @@ namespace PrivacyGuard.Services
                 new Claim(ClaimTypes.Email, email),
                 new Claim(ClaimTypes.Role, roleName),
                 new Claim("UserType", userType),
-                new Claim("OrganizationId", organizationId.ToString())
+                new Claim("OrganizationId", organizationId.ToString()),
+                new Claim(ClaimTypes.Name,name),
+                new Claim("OrgName", orgName)
             };
+
 
             var permissionsRoleId = internalUser?.RoleId ?? dataPrincipal?.RoleId;
             var userPermissions = await _tenantRepository.GetPermissionsByRoleIdAsync(permissionsRoleId);

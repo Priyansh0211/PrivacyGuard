@@ -63,13 +63,17 @@ namespace PrivacyGuard.Repositories
 
         public async Task<User?> GetUserByEmailAsync(string email)
         {
-            return await _context.Users.Include(u => u.UserRole).FirstOrDefaultAsync(u => u.Email == email);
+            return await _context.Users
+                .Include(u => u.UserRole)
+                .Include(u => u.Organization)
+                .FirstOrDefaultAsync(u => u.Email == email);
         }
 
         public async Task<DataPrincipal?> GetDataPrincipalByEmailAsync(string email)
         {
             return await _context.DataPrincipals
                 .Include(dp => dp.Role)
+                .Include(dp => dp.Organization)
                 .FirstOrDefaultAsync(dp => dp.Email == email && dp.IsActive);
         }
 
