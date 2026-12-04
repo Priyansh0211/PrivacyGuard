@@ -9,6 +9,7 @@ using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Repositories;
 using PrivacyGuard.Services;
 using System.Text;
+using PrivacyGuard.Models;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -176,6 +177,24 @@ builder.Services.AddHostedService<RetentionBackgroundService>();
 
 builder.Services.AddScoped<IRuleAndActRepository, RuleAndActRepository>();
 builder.Services.AddScoped<IRuleAndActService, RuleAndActService>();
+
+builder.Services.AddDataProtection();
+builder.Services.AddScoped<IDataSourceRepository, DataSourceRepository>();
+builder.Services.AddScoped<IDataSourceService, DataSourceService>();
+
+builder.Services.AddScoped<ISchemaFieldMappingRepository, SchemaFieldMappingRepository>();
+builder.Services.AddScoped<ISchemaFieldMappingService, SchemaFieldMappingService>();
+
+builder.Services.AddScoped<IPrincipalIdentityMapRepository, PrincipalIdentityMapRepository>();
+builder.Services.AddScoped<IPrincipalIdentityMapService, PrincipalIdentityMapService>();
+
+builder.Services.AddScoped<ILegalHoldRepository, LegalHoldRepository>();
+builder.Services.AddScoped<ILegalHoldService, LegalHoldService>();
+
+builder.Services.AddScoped<IComplianceJobRepository, ComplianceJobRepository>();
+builder.Services.AddScoped<IComplianceJobService, ComplianceJobService>();
+
+builder.Services.AddHostedService<ComplianceJobWorker>();
 
 // 5. Configure CORS
 var allowedOrigins = builder.Configuration
