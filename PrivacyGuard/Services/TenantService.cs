@@ -39,6 +39,13 @@ namespace PrivacyGuard.Services
         {
             var currentTime = DateTime.UtcNow;
 
+            var checkEmailandOrg = await _tenantRepository.getCheck(request.AdminEmail, request.OrganizationName);
+
+            if(checkEmailandOrg != null)
+            {
+                return (false, null, null, "Email and Organization Name already exists.");
+            }
+
             var orgId = Guid.NewGuid();
             var newOrg = new Organization
             {
@@ -190,12 +197,13 @@ namespace PrivacyGuard.Services
             var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(securityKey));
             var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
-            double expiryMinutes = 60;
-            if (double.TryParse(_configuration["JwtSettings:ExpiryInMinutes"], out double parsedExpiry))
+            //double expiryMinutes = 60;
+            double expiryDay = 7;
+            if (double.TryParse(_configuration["JwtSettings:ExpiryInDays"], out double parsedExpiry))
             {
-                expiryMinutes = parsedExpiry;
+                expiryDay = parsedExpiry;
             }
-            var expiry = DateTime.UtcNow.AddMinutes(expiryMinutes);
+            var expiry = DateTime.UtcNow.AddDays(expiryDay);
 
             var token = new JwtSecurityToken(
                 issuer: _configuration["JwtSettings:Issuer"],
@@ -320,12 +328,12 @@ namespace PrivacyGuard.Services
             var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(securityKey));
             var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
-            double expiryMinutes = 60;
-            if (double.TryParse(_configuration["JwtSettings:ExpiryInMinutes"], out double parsedExpiry))
+            double expiryDays = 7;
+            if (double.TryParse(_configuration["JwtSettings:ExpiryInDays"], out double parsedExpiry) && parsedExpiry > 0)
             {
-                expiryMinutes = parsedExpiry;
+                expiryDays = parsedExpiry;
             }
-            var expiry = DateTime.UtcNow.AddMinutes(expiryMinutes);
+            var expiry = DateTime.UtcNow.AddDays(expiryDays);
 
             var token = new JwtSecurityToken(
                 issuer: _configuration["JwtSettings:Issuer"],
@@ -416,5 +424,105 @@ namespace PrivacyGuard.Services
         }
 
         private static string GetOtpCacheKey(string email) => $"OTP_{email.ToLowerInvariant()}";
+
+        public async Task<(bool IsSuccess, string Message)> SendForgotPasswordOtpAsync(ForgotPasswordDto request)
+        {
+            var normalizedEmail = request.Email.Trim();
+
+            var user = await _tenantRepository.GetUserByEmailAsync(normalizedEmail);
+            var isLegacyDataPrincipalUser =
+                user?.UserRole?.Name.Equals("DataPrincipal", StringComparison.OrdinalIgnoreCase) == true;
+
+            Guid? organizationId = null;
+
+            if (user != null && !isLegacyDataPrincipalUser)
+            {
+                if (!user.IsActive)
+                    return (false, "Account is disabled.");
+
+                organizationId = user.OrganizationId;
+            }
+            else
+            {
+                var dp = await _tenantRepository.GetDataPrincipalByEmailAsync(normalizedEmail);
+                if (dp == null)
+                    return (false, "No account found with this email address.");
+
+                organizationId = dp.OrganizationId;
+            }
+
+            if (!organizationId.HasValue || !await _tenantRepository.IsOrganizationActiveAsync(organizationId.Value))
+                return (false, "Organization account is disabled.");
+
+            var otp = RandomNumberGenerator.GetInt32(100000, 999999).ToString();
+            var cacheKey = GetForgotOtpCacheKey(normalizedEmail);
+
+            _cache.Set(cacheKey, otp, TimeSpan.FromMinutes(10));
+            await _emailService.SendPasswordResetOtpEmailAsync(normalizedEmail, otp);
+
+            return (true, "Password reset OTP sent to your email address. Valid for 10 minutes.");
+        }
+
+        public async Task<(bool IsSuccess, string Message)> ResetPasswordAsync(ResetPasswordDto request, string? clientIp)
+        {
+            var normalizedEmail = request.Email.Trim();
+            var cacheKey = GetForgotOtpCacheKey(normalizedEmail);
+
+            if (!_cache.TryGetValue(cacheKey, out string? cachedOtp) || cachedOtp != request.Otp.Trim())
+                return (false, "Invalid or expired OTP.");
+
+            _cache.Remove(cacheKey);
+
+            var user = await _tenantRepository.GetUserByEmailAsync(normalizedEmail);
+            var isLegacyDataPrincipalUser =
+                user?.UserRole?.Name.Equals("DataPrincipal", StringComparison.OrdinalIgnoreCase) == true;
+
+            var newPasswordHash = PasswordHelper.Hash(request.NewPassword);
+
+            if (user != null && !isLegacyDataPrincipalUser)
+            {
+                if (!user.IsActive)
+                    return (false, "Account is disabled.");
+
+                if (!await _tenantRepository.IsOrganizationActiveAsync(user.OrganizationId))
+                    return (false, "Organization account is disabled.");
+
+                user.PasswordHash = newPasswordHash;
+                user.UpdatedAt = DateTime.UtcNow;
+                await _tenantRepository.UpdateUserAsync(user);
+
+                await _auditService.RecordAuthenticationEventAsync(
+                    user.UserId,
+                    user.OrganizationId,
+                    user.Email,
+                    user.UserRole?.Name ?? "InternalUser",
+                    clientIp,
+                    "PasswordReset");
+
+                return (true, "Password reset successful. You can now log in with your new password.");
+            }
+
+            var dataPrincipal = await _tenantRepository.GetDataPrincipalByEmailAsync(normalizedEmail);
+            if (dataPrincipal == null)
+                return (false, "Account not found.");
+
+            if (!await _tenantRepository.IsOrganizationActiveAsync(dataPrincipal.OrganizationId))
+                return (false, "Organization account is disabled.");
+
+            dataPrincipal.PasswordHash = newPasswordHash;
+            await _tenantRepository.UpdateDataPrincipalAsync(dataPrincipal);
+
+            await _auditService.RecordAuthenticationEventAsync(
+                dataPrincipal.DataPrincipalId,
+                dataPrincipal.OrganizationId,
+                dataPrincipal.Email ?? normalizedEmail,
+                dataPrincipal.Role?.Name ?? "DataPrincipal",
+                clientIp,
+                "PasswordReset");
+
+            return (true, "Password reset successful. You can now log in with your new password.");
+        }
+
+        private static string GetForgotOtpCacheKey(string email) => $"FORGOT_OTP_{email.ToLowerInvariant()}";
     }
 }

@@ -11,6 +11,7 @@ namespace PrivacyGuard.Controllers
     [Route("api/[controller]")]
     public class AuthController : ControllerBase
     {
+        private const string AuthCookieName = "kavach_auth_token";
         private readonly ITenantService _tenantService;
         private readonly IAuditService _auditService;
 
@@ -38,7 +39,6 @@ namespace PrivacyGuard.Controllers
             return BadRequest(new { Error = result.ErrorMessage });
         }
 
-
         [HttpPost("login")]
         public async Task<IActionResult> Login([FromBody] LoginDto request)
         {
@@ -49,21 +49,69 @@ namespace PrivacyGuard.Controllers
             return Ok(new { otpRequired = true, message = result.Message });
         }
 
-
         [HttpPost("verify-otp")]
         public async Task<IActionResult> VerifyOtp([FromBody] VerifyOtpDto request)
         {
-            var loginIp = HttpContext.Connection.RemoteIpAddress?.ToString();
+            var loginIp = GetClientIpAddress();
             var result = await _tenantService.VerifyOtpAndLoginAsync(request, loginIp);
 
-            if (!result.IsSuccess)
+            if (!result.IsSuccess || string.IsNullOrWhiteSpace(result.Token))
                 return Unauthorized(new { message = result.ErrorMessage });
 
-            return Ok(new { token = result.Token });
+            var isHttps = Request.IsHttps ||
+                          string.Equals(Request.Headers["X-Forwarded-Proto"], "https", StringComparison.OrdinalIgnoreCase);
+
+            var cookieOptions = new CookieOptions
+            {
+                HttpOnly = true,
+                Secure = isHttps,
+                SameSite = isHttps ? SameSiteMode.None : SameSiteMode.Lax,
+                Expires = DateTimeOffset.UtcNow.AddDays(7),
+                IsEssential = true,
+                Path = "/"
+            };
+
+            Response.Cookies.Append(AuthCookieName, result.Token, cookieOptions);
+
+            return Ok(new
+            {
+                success = true,
+                message = "OTP verified and session cookie set."
+            });
+        }
+
+        [HttpGet("me")]
+        [Authorize]
+        public IActionResult GetCurrentSession()
+        {
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            var email = User.FindFirstValue(ClaimTypes.Email);
+            var role = User.FindFirstValue(ClaimTypes.Role);
+            var userType = User.FindFirstValue("UserType");
+            var orgId = User.FindFirstValue("OrganizationId");
+            var orgUnitId = User.FindFirstValue("OrgUnitId");
+
+            var permissions = User.FindAll("Permission")
+                .Select(c => c.Value)
+                .Where(v => !string.IsNullOrWhiteSpace(v))
+                .Distinct()
+                .ToList();
+
+            return Ok(new
+            {
+                isAuthenticated = true,
+                userId,
+                email,
+                role,
+                userType,
+                organizationId = orgId,
+                orgUnitId,
+                permissions
+            });
         }
 
         [HttpPost("logout")]
-        [Authorize] 
+        [Authorize]
         public async Task<IActionResult> Logout()
         {
             if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId) ||
@@ -83,24 +131,35 @@ namespace PrivacyGuard.Controllers
                 GetClientIpAddress(),
                 "Logout");
 
+            var isHttps = Request.IsHttps ||
+                          string.Equals(Request.Headers["X-Forwarded-Proto"], "https", StringComparison.OrdinalIgnoreCase);
+
+            Response.Cookies.Delete(AuthCookieName, new CookieOptions
+            {
+                HttpOnly = true,
+                Secure = isHttps,
+                SameSite = isHttps ? SameSiteMode.None : SameSiteMode.Lax,
+                Path = "/"
+            });
+
             return Ok(new
             {
                 IsSuccess = true,
-                Message = "Logged out successfully. Please remove the token from local storage or cookies on the client side."
+                Message = "Logged out successfully."
             });
         }
 
         [HttpGet("dropdownRole")]
+        [Authorize]
         public async Task<IActionResult> GetRolesForDropdown()
         {
-            // Token se OrganizationId nikal rahe hain taaki dusre org ke roles na dikhein
             var orgIdStr = User.FindFirstValue("OrganizationId");
-            if (string.IsNullOrEmpty(orgIdStr))
+            if (string.IsNullOrEmpty(orgIdStr) || !Guid.TryParse(orgIdStr, out var orgId))
             {
                 return Unauthorized(new { message = "Organization ID missing in token." });
             }
 
-            var roles = await _tenantService.GetRolesForDropdownAsync(Guid.Parse(orgIdStr));
+            var roles = await _tenantService.GetRolesForDropdownAsync(orgId);
 
             return Ok(roles);
         }
@@ -114,6 +173,26 @@ namespace PrivacyGuard.Controllers
             }
 
             return remoteIpAddress?.ToString();
+        }
+
+        [HttpPost("forgot-password")]
+        public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordDto request)
+        {
+            var result = await _tenantService.SendForgotPasswordOtpAsync(request);
+            if (!result.IsSuccess)
+                return BadRequest(new { message = result.Message });
+
+            return Ok(new { otpRequired = true, message = result.Message });
+        }
+
+        [HttpPost("reset-password")]
+        public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordDto request)
+        {
+            var result = await _tenantService.ResetPasswordAsync(request, GetClientIpAddress());
+            if (!result.IsSuccess)
+                return BadRequest(new { message = result.Message });
+
+            return Ok(new { success = true, message = result.Message });
         }
     }
 }
