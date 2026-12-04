@@ -90,6 +90,8 @@ namespace PrivacyGuard.Controllers
             var userType = User.FindFirstValue("UserType");
             var orgId = User.FindFirstValue("OrganizationId");
             var orgUnitId = User.FindFirstValue("OrgUnitId");
+            var name = User.FindFirstValue(ClaimTypes.Name);
+            var org = User.FindFirstValue("OrgName");
 
             var permissions = User.FindAll("Permission")
                 .Select(c => c.Value)
@@ -106,7 +108,9 @@ namespace PrivacyGuard.Controllers
                 userType,
                 organizationId = orgId,
                 orgUnitId,
-                permissions
+                permissions,
+                name,
+                org
             });
         }
 
