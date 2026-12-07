@@ -77,6 +77,13 @@ namespace PrivacyGuard.Data
                     new Permission { ModuleName = "Bulk Import", ActionName = "View Imports", SystemName = "Import.View" },
                     new Permission { ModuleName = "Bulk Import", ActionName = "Manage Imports", SystemName = "Import.Manage" },
 
+                    new Permission { ModuleName = "Rules and Acts", ActionName = "Manage Rules", SystemName = "Rules.Manage"},
+
+                    new Permission { ModuleName = "Notices", ActionName = "View Notices", SystemName = "Notices.View" },
+                    new Permission { ModuleName = "Notices", ActionName = "Create Notices", SystemName = "Notices.Create" },
+                    new Permission { ModuleName = "Notices", ActionName = "Update Notices", SystemName = "Notices.Update" },
+                    new Permission { ModuleName = "Notices", ActionName = "Publish Notices", SystemName = "Notices.Publish" }
+
                 };
 
                 context.Permissions.AddRange(permissions);

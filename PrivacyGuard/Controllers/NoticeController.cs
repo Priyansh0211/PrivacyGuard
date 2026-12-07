@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.DTOs;
+using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
 using System;
 using System.Security.Claims;
@@ -28,6 +29,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpGet("all")]
+        [HasPermission("Notices.View")]
         public async Task<IActionResult> GetAllNotices()
         {
             var claim = GetOrgIdClaim();
@@ -38,6 +40,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("create")]
+        [HasPermission("Notices.Create")]
         public async Task<IActionResult> CreateNotice([FromBody] CreateNoticeDto dto)
         {
             if (!ModelState.IsValid) return BadRequest(ModelState);
@@ -50,6 +53,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpGet("{id}")]
+        [HasPermission("Notices.View")]
         public async Task<IActionResult> GetNoticeDetails(Guid id)
         {
             var claim = GetOrgIdClaim();
@@ -62,6 +66,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPut("{id}")]
+        [HasPermission("Notices.Update")]
         public async Task<IActionResult> UpdateNotice(Guid id, [FromBody] UpdateNoticeDto dto)
         {
             var claim = GetOrgIdClaim();
@@ -74,6 +79,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPut("{id}/publish")]
+        [HasPermission("Notices.Publish")]
         public async Task<IActionResult> PublishNotice(Guid id)
         {
             var claim = GetOrgIdClaim();
@@ -93,6 +99,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("{id}/create-version")]
+        [HasPermission("Notices.Create")]
         public async Task<IActionResult> CreateNewVersion(Guid id)
         {
             var claim = GetOrgIdClaim();
