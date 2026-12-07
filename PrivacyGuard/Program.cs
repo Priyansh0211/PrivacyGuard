@@ -1,7 +1,6 @@
 ﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
-using Microsoft.OpenApi;
 using Microsoft.OpenApi.Models;
 using PrivacyGuard.Data;
 using PrivacyGuard.Interfaces;
@@ -10,18 +9,20 @@ using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Repositories;
 using PrivacyGuard.Services;
 using System.Text;
+using PrivacyGuard.Models;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddMemoryCache();
+
 // 1. Register Controllers
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
     {
-        // Yeh line infinite loop ko ignore kar degi
         options.JsonSerializerOptions.ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles;
     });
+
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
@@ -51,7 +52,7 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
-// 2. Configure JWT Authentication
+// 2. Configure JWT Authentication (Header + HttpOnly Cookie Support)
 var jwtKey = builder.Configuration["JwtSettings:SecurityKey"]
     ?? throw new InvalidOperationException(
         "JWT SecurityKey is missing from configuration.");
@@ -81,6 +82,19 @@ builder.Services
             ValidateIssuerSigningKey = true,
             IssuerSigningKey = new SymmetricSecurityKey(
                 Encoding.UTF8.GetBytes(jwtKey))
+        };
+
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                if (context.Request.Cookies.TryGetValue("kavach_auth_token", out var cookieToken)
+                    && !string.IsNullOrWhiteSpace(cookieToken))
+                {
+                    context.Token = cookieToken;
+                }
+                return Task.CompletedTask;
+            }
         };
     });
 
@@ -118,9 +132,6 @@ builder.Services.AddScoped<IAdminDashboardService, AdminDashboardService>();
 builder.Services.AddScoped<IPrivacyRequestRepository, PrivacyRequestRepository>();
 builder.Services.AddScoped<IPrivacyRequestService, PrivacyRequestService>();
 
-// Data Inventory dependencies.
-// Add these if DataInventoryController and DataInventoryService
-// are still part of your project.
 builder.Services.AddScoped<IDataInventoryRepository, DataInventoryRepository>();
 builder.Services.AddScoped<IDataInventoryService, DataInventoryService>();
 
@@ -155,14 +166,11 @@ builder.Services.AddScoped<INoticeTemplateService, NoticeTemplateService>();
 builder.Services.AddScoped<INoticeRepository, NoticeRepository>();
 builder.Services.AddScoped<INoticeService, NoticeService>();
 
-// Repositories
 builder.Services.AddScoped<IReportRepository, ReportRepository>();
-
-// Services
 builder.Services.AddScoped<IReportGeneratorService, ReportGeneratorService>();
 builder.Services.AddScoped<PdfReportRenderer>();
-//builder.Services.AddScoped<IReportDataService, ReportDataService>();
 builder.Services.AddScoped<IReportManagementService, ReportManagementService>();
+
 builder.Services.AddScoped<IRetentionPolicyRepository, RetentionPolicyRepository>();
 builder.Services.AddScoped<IRetentionPolicyService, RetentionPolicyService>();
 builder.Services.AddHostedService<RetentionBackgroundService>();
@@ -170,8 +178,25 @@ builder.Services.AddHostedService<RetentionBackgroundService>();
 builder.Services.AddScoped<IRuleAndActRepository, RuleAndActRepository>();
 builder.Services.AddScoped<IRuleAndActService, RuleAndActService>();
 
-// 5. Configure OpenAPI
-//builder.Services.AddOpenApi();
+builder.Services.AddDataProtection();
+builder.Services.AddScoped<IDataSourceRepository, DataSourceRepository>();
+builder.Services.AddScoped<IDataSourceService, DataSourceService>();
+
+builder.Services.AddScoped<ISchemaFieldMappingRepository, SchemaFieldMappingRepository>();
+builder.Services.AddScoped<ISchemaFieldMappingService, SchemaFieldMappingService>();
+
+builder.Services.AddScoped<IPrincipalIdentityMapRepository, PrincipalIdentityMapRepository>();
+builder.Services.AddScoped<IPrincipalIdentityMapService, PrincipalIdentityMapService>();
+
+builder.Services.AddScoped<ILegalHoldRepository, LegalHoldRepository>();
+builder.Services.AddScoped<ILegalHoldService, LegalHoldService>();
+
+builder.Services.AddScoped<IComplianceJobRepository, ComplianceJobRepository>();
+builder.Services.AddScoped<IComplianceJobService, ComplianceJobService>();
+
+builder.Services.AddHostedService<ComplianceJobWorker>();
+
+// 5. Configure CORS
 var allowedOrigins = builder.Configuration
     .GetSection("CorsSettings:AllowedOrigins")
     .Get<string[]>() ?? Array.Empty<string>();
@@ -181,23 +206,15 @@ builder.Services.AddCors(options =>
     options.AddPolicy("KavachCors", policy =>
     {
         policy.WithOrigins(allowedOrigins)
-              .AllowAnyHeader()   // Authorization (JWT Bearer) और Content-Type के लिए ज़रूरी
-              .AllowAnyMethod()   // GET, POST, PUT, DELETE, OPTIONS
-              .AllowCredentials(); // अगर cookies या auth credentials भेज रहे हो
+              .AllowAnyHeader()
+              .AllowAnyMethod()
+              .AllowCredentials();
     });
 });
-
 
 var app = builder.Build();
 
 // 6. Configure HTTP Request Pipeline
-//if (app.Environment.IsDevelopment())
-//{
-//    app.UseSwagger();
-//    app.UseSwaggerUI();
-//    //app.MapOpenApi();
-//}
-
 app.UseSwagger();
 app.UseSwaggerUI();
 
@@ -205,13 +222,11 @@ app.UseHttpsRedirection();
 app.UseRouting();
 app.UseCors("KavachCors");
 
-// Authentication must run before Authorization.
 app.UseAuthentication();
 app.UseAuthorization();
 
 // 7. Map API Controllers
 app.MapControllers();
-
 
 // Seed Dummy Data for Demo
 using (var scope = app.Services.CreateScope())
@@ -230,4 +245,3 @@ using (var scope = app.Services.CreateScope())
 }
 
 app.Run();
-

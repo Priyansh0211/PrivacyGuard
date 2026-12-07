@@ -11,6 +11,9 @@ namespace PrivacyGuard.Interfaces.Services
         Task<List<RoleDropdownDto>> GetRolesForDropdownAsync(Guid organizationId);
         Task<(bool IsSuccess, string Message)> InitiateLoginOtpAsync(LoginDto request);
         Task<(bool IsSuccess, string Token, string ErrorMessage)> VerifyOtpAndLoginAsync(VerifyOtpDto request, string? loginIp);
+
+        Task<(bool IsSuccess, string Message)> SendForgotPasswordOtpAsync(ForgotPasswordDto request);
+        Task<(bool IsSuccess, string Message)> ResetPasswordAsync(ResetPasswordDto request, string? clientIp);
     }
 
 }

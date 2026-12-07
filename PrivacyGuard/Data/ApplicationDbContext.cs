@@ -22,7 +22,10 @@ namespace PrivacyGuard.Data
             nameof(DataPrincipal.ConsumerNo),
             nameof(DataPrincipal.DateOfBirth),
             nameof(DataPrincipal.PasswordHash),
-            nameof(PrincipalIdentifier.Value)
+            nameof(PrincipalIdentifier.Value),
+            nameof(PrincipalIdentityMap.EncryptedExternalKey),
+            nameof(DataSourceConfig.EncryptedDiscoveryConnStr),
+            nameof(DataSourceConfig.EncryptedExecutionConnStr)
         };
 
         public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options, IHttpContextAccessor httpContextAccessor) : base(options)
@@ -39,9 +42,9 @@ namespace PrivacyGuard.Data
             string action,
             CancellationToken cancellationToken = default)
         {
-            if (action is not ("Login" or "Logout"))
+            if (action is not ("Login" or "Logout" or "PasswordReset"))
             {
-                throw new ArgumentException("Authentication audit action must be Login or Logout.", nameof(action));
+                throw new ArgumentException("Authentication audit action must be Login, Logout, or PasswordReset.", nameof(action));
             }
 
             var transaction = Database.CurrentTransaction;
@@ -143,6 +146,14 @@ namespace PrivacyGuard.Data
         public DbSet<GeneratedReport> GeneratedReports { get; set; }
         public DbSet<RuleAndAct> RulesAndActs { get; set; }
 
+        // Multi-DB Connector & DPDP Compliance Execution DbSets
+        public DbSet<DataSourceConfig> DataSourceConfigs { get; set; }
+        public DbSet<SchemaFieldMapping> SchemaFieldMappings { get; set; }
+        public DbSet<PrincipalIdentityMap> PrincipalIdentityMaps { get; set; }
+        public DbSet<LegalHoldRecord> LegalHoldRecords { get; set; }
+        public DbSet<ComplianceJob> ComplianceJobs { get; set; }
+        public DbSet<ComplianceJobStep> ComplianceJobSteps { get; set; }
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
@@ -175,6 +186,12 @@ namespace PrivacyGuard.Data
                 .OnDelete(DeleteBehavior.Cascade);
 
             modelBuilder.Entity<GrievanceMessage>()
+                .HasOne(message => message.Grievance)
+                .WithMany(grievance => grievance.Messages)
+                .HasForeignKey(message => message.GrievanceId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<GrievanceMessage>()
                 .HasOne(message => message.Sender)
                 .WithMany()
                 .HasForeignKey(message => message.SenderId)
@@ -191,9 +208,7 @@ namespace PrivacyGuard.Data
                     "CK_GrievanceMessages_ExactlyOneSender",
                     "([SenderId] IS NOT NULL AND [SenderDataPrincipalId] IS NULL) OR ([SenderId] IS NULL AND [SenderDataPrincipalId] IS NOT NULL)"));
 
-
             // Unique database index on OrganizationId + UnitCode
-
             modelBuilder.Entity<PrivacyGuard.Models.OrgUnit>()
                 .HasIndex(o => new { o.OrganizationId, o.UnitCode })
                 .IsUnique();
@@ -226,6 +241,41 @@ namespace PrivacyGuard.Data
             modelBuilder.Entity<AuditLog>()
                 .HasIndex(log => log.SequenceNumber)
                 .HasFilter("[OrganizationId] IS NULL")
+                .IsUnique();
+
+            // Multi-DB Connector configurations & indexes
+            modelBuilder.Entity<DataSourceConfig>()
+                .HasIndex(ds => new { ds.OrganizationId, ds.SourceName });
+
+            modelBuilder.Entity<DataSourceConfig>()
+                .HasIndex(ds => new { ds.OrganizationId, ds.OrgUnitId });
+
+            modelBuilder.Entity<SchemaFieldMapping>()
+                .HasIndex(m => new { m.OrganizationId, m.DataSourceId, m.IsActive });
+
+            modelBuilder.Entity<SchemaFieldMapping>()
+                .HasIndex(m => new { m.DataSourceId, m.SchemaName, m.TableName, m.ColumnName })
+                .IsUnique();
+
+            modelBuilder.Entity<PrincipalIdentityMap>()
+                .HasIndex(p => new { p.OrganizationId, p.DataSourceId, p.ExternalKeyHmacHash })
+                .IsUnique();
+
+            modelBuilder.Entity<PrincipalIdentityMap>()
+                .HasIndex(p => new { p.OrganizationId, p.DataPrincipalId });
+
+            modelBuilder.Entity<LegalHoldRecord>()
+                .HasIndex(h => new { h.OrganizationId, h.DataPrincipalId, h.IsActive });
+
+            modelBuilder.Entity<ComplianceJob>()
+                .HasIndex(j => j.IdempotencyKey)
+                .IsUnique();
+
+            modelBuilder.Entity<ComplianceJob>()
+                .HasIndex(j => new { j.Status, j.NextAttemptAtUtc, j.LockedUntilUtc });
+
+            modelBuilder.Entity<ComplianceJobStep>()
+                .HasIndex(s => new { s.ComplianceJobId, s.DataSourceId })
                 .IsUnique();
         }
 
@@ -283,7 +333,7 @@ namespace PrivacyGuard.Data
         {
             if (value == null) return null;
 
-            if ((entityName is nameof(User) or nameof(DataPrincipal) or nameof(PrincipalIdentifier)) &&
+            if ((entityName is nameof(User) or nameof(DataPrincipal) or nameof(PrincipalIdentifier) or nameof(PrincipalIdentityMap) or nameof(DataSourceConfig)) &&
                 SensitiveAuditProperties.Contains(propertyName))
             {
                 return "***REDACTED***";
@@ -329,17 +379,21 @@ namespace PrivacyGuard.Data
 
                 // Fallback OrganizationId from entity when running in background job without HTTP context
                 Guid? entryOrgId = currentOrgId;
-                if (entryOrgId == null && entry.Entity is DataPrincipal dpEntity)
+                if (entryOrgId == null)
                 {
-                    entryOrgId = dpEntity.OrganizationId;
-                }
-                else if (entryOrgId == null && entry.Entity is User userEntity)
-                {
-                    entryOrgId = userEntity.OrganizationId;
-                }
-                else if (entryOrgId == null && entry.Entity is RetentionPolicy rpEntity)
-                {
-                    entryOrgId = rpEntity.OrganizationId;
+                    entryOrgId = entry.Entity switch
+                    {
+                        DataPrincipal dpEntity => dpEntity.OrganizationId,
+                        User userEntity => userEntity.OrganizationId,
+                        RetentionPolicy rpEntity => rpEntity.OrganizationId,
+                        DataSourceConfig dsEntity => dsEntity.OrganizationId,
+                        SchemaFieldMapping mapEntity => mapEntity.OrganizationId,
+                        PrincipalIdentityMap idMapEntity => idMapEntity.OrganizationId,
+                        LegalHoldRecord holdEntity => holdEntity.OrganizationId,
+                        ComplianceJob jobEntity => jobEntity.OrganizationId,
+                        ComplianceJobStep stepEntity => stepEntity.OrganizationId,
+                        _ => null
+                    };
                 }
 
                 var auditEntry = new AuditEntry(entry)

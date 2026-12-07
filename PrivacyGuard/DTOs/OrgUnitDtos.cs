@@ -1,4 +1,6 @@
-﻿namespace PrivacyGuard.DTOs
+﻿using System.ComponentModel.DataAnnotations;
+
+namespace PrivacyGuard.DTOs
 {
     public class OrgUnitResponseDto
     {
@@ -20,15 +22,24 @@
 
     public class CreateOrgUnitDto
     {
+        [Required, MaxLength(150)]
         public string Name { get; set; } = string.Empty;
+
+        [Required, MaxLength(50)]
         public string UnitType { get; set; } = string.Empty;
+
+        [Required, MaxLength(100)]
         public string UnitCode { get; set; } = string.Empty;
+
         public Guid? ParentId { get; set; }
 
     }
     public class UpdateOrgUnitDto
     {
+        [Required, MaxLength(150)]
         public string Name { get; set; } = string.Empty;
+
+        [Required, MaxLength(100)]
         public string UnitCode { get; set; } = string.Empty;
     }
 }

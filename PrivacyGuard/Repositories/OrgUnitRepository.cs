@@ -33,6 +33,8 @@ namespace PrivacyGuard.Repositories
             return await _context.OrgUnits
                 .Where(o => o.OrganizationId == organizationId)
                 .AsNoTracking()
+                .OrderBy(o => o.Name)
+                .ThenBy(o => o.Id)
                 .ToListAsync();
         }
 
