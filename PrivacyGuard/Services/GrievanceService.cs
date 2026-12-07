@@ -45,10 +45,15 @@ namespace PrivacyGuard.Services
             return MapToDtoList(grievances);
         }
 
-        public async Task<GrievanceDetailDto?> GetGrievanceDetailsAsync(Guid id, Guid orgId, bool isAdmin)
+        public async Task<GrievanceDetailDto?> GetGrievanceDetailsAsync(Guid id, Guid userId ,Guid orgId, bool isAdmin)
         {
             var grievance = await _grievanceRepo.GetGrievanceByIdAsync(id, orgId);
             if (grievance == null) return null;
+
+            if(!isAdmin && grievance.DataPrincipalId != userId)
+            {
+                return null;
+            }
 
             var filteredMessages = grievance.Messages.AsEnumerable();
             if (!isAdmin) filteredMessages = filteredMessages.Where(m => m.IsInternal == false);
@@ -106,6 +111,9 @@ namespace PrivacyGuard.Services
         {
             var grievance = await _grievanceRepo.GetGrievanceByIdAsync(grievanceId, orgId);
             if (grievance == null) return false;
+
+            if (!isAdmin && grievance.DataPrincipalId != senderId)
+                return false;
 
             var newMessage = new GrievanceMessage
             {
