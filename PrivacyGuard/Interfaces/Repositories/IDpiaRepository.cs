@@ -3,11 +3,12 @@ using PrivacyGuard.Models;
 
 namespace PrivacyGuard.Interfaces
 {
-    public interface IDpiaService
+    
+    public interface IDpiaRepository
     {
         Task<List<DpiaListDto>> GetAllDpiaAsync(Guid orgId);
         Task<DpiaRecord?> GetDpiaByIdAsync(Guid id, Guid orgId);
         Task<DpiaRecord> CreateDpiaAsync(CreateDpiaDto dto, string createdByUserId, Guid orgId);
-        Task<bool> ReviewDpiaAsync(Guid id, Guid orgId, ReviewDpiaDto dto, string reviewedByUserId);
+        Task<(bool IsSuccess, string ErrorMessage)> ReviewDpiaAsync(Guid id, Guid orgId, ReviewDpiaDto dto, string reviewedByUserId);
     }
 }

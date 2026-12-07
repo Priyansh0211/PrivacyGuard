@@ -22,7 +22,7 @@ namespace PrivacyGuard.Services
         public async Task<DpiaRecord> CreateDpiaAsync(CreateDpiaDto dto, string createdByUserId, Guid orgId) =>
             await _dpiaRepo.CreateDpiaAsync(dto, createdByUserId, orgId);
 
-        public async Task<bool> ReviewDpiaAsync(Guid id, Guid orgId, ReviewDpiaDto dto, string reviewedByUserId) =>
+        public async Task<(bool IsSuccess, string ErrorMessage)> ReviewDpiaAsync(Guid id, Guid orgId, ReviewDpiaDto dto, string reviewedByUserId) =>
             await _dpiaRepo.ReviewDpiaAsync(id, orgId, dto, reviewedByUserId);
     }
 }
