@@ -44,7 +44,7 @@ namespace PrivacyGuard.Controllers
             var claims = GetUserClaims();
             if (!claims.isValid) return Unauthorized();
 
-            var result = await _grievanceService.GetGrievanceDetailsAsync(id, claims.orgId, IsAdminUser());
+            var result = await _grievanceService.GetGrievanceDetailsAsync(id, claims.userId ,claims.orgId, IsAdminUser());
             if (result == null) return NotFound(new { message = "Grievance not found." });
 
             return Ok(result);

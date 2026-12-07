@@ -80,11 +80,12 @@ namespace PrivacyGuard.Controllers
             if (orgId == Guid.Empty || string.IsNullOrEmpty(reviewerId))
                 return Unauthorized("Invalid security token.");
 
-            var success = await _dpiaService.ReviewDpiaAsync(id, orgId, dto, reviewerId);
+            var result = await _dpiaService.ReviewDpiaAsync(id, orgId, dto, reviewerId);
 
-            if (!success) return NotFound("Record not found or unauthorized access.");
+            if(!result.IsSuccess)
+                return BadRequest(new { message = result.ErrorMessage });
 
-            return Ok(new { message = $"DPIA {dto.Action} processed successfully." });
+            return Ok(new {success = true , message = $"DPIA {dto.Action} processed successfully." });
         }
     }
 }
