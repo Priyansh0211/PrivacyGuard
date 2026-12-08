@@ -85,6 +85,10 @@ namespace PrivacyGuard.Controllers
             {
                 return BadRequest(new { message = ex.Message });
             }
+            catch (KeyNotFoundException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
 
 
         }
