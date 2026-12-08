@@ -3,9 +3,9 @@
     // User jab request raise karega
     public class CreatePrivacyRequestDto
     {
-        public string DataPrincipalId { get; set; } = string.Empty;
-        public string RequestType { get; set; } = string.Empty;
-        public string RequestDetails { get; set; } = string.Empty;
+        public string? DataPrincipalId { get; set; } = string.Empty;
+        public string? RequestType { get; set; } = string.Empty;
+        public string? RequestDetails { get; set; } = string.Empty;
     }
 
     // Admin jab request resolve karega
