@@ -8,7 +8,7 @@ namespace PrivacyGuard.Models
     public class Notice
     {
         [Key]
-        public Guid? Id { get; set; } = Guid.NewGuid();
+        public Guid Id { get; set; } = Guid.NewGuid();
         public Guid OrganizationId { get; set; }
 
         public Guid? NoticeTemplateId { get; set; }
