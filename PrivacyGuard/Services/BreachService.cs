@@ -18,13 +18,14 @@ namespace PrivacyGuard.Services
 
         public async Task<(bool IsSuccess, string ErrorMessage)> ReportIncidentAsync(Guid userId, ReportBreachDto dto)
         {
+            var now = DateTime.UtcNow;
             var incident = new DataBreachIncident
             {
                 OrganizationId = dto.OrganizationId,
                 Title = dto.Title,
                 Description = dto.Description,
-                IncidentDate = dto.IncidentDate,
-                DiscoveryDate = dto.DiscoveryDate,
+                IncidentDate = dto.IncidentDate == default ? now : dto.IncidentDate,
+                DiscoveryDate = dto.DiscoveryDate == default ? now : dto.DiscoveryDate, // Strictly set DiscoveryDate
                 ReportedByUserId = userId,
                 Status = "Open",
                 Severity = "Unknown" // Default jab tak admin check na kare
@@ -37,21 +38,33 @@ namespace PrivacyGuard.Services
         public async Task<List<BreachResponseDto>> GetAllIncidentsAsync(Guid organizationId)
         {
             var incidents = await _breachRepository.GetAllIncidentsAsync(organizationId);
+            var now = DateTime.UtcNow;
 
-            return incidents.Select(i => new BreachResponseDto
+            return incidents.Select(i =>
             {
-                Id = i.Id,
-                Title = i.Title,
-                Description = i.Description,
-                Severity = i.Severity,
-                EstimatedAffectedRecords = i.EstimatedAffectedRecords,
-                Status = i.Status,
-                DiscoveryDate = i.DiscoveryDate,
-                ReporterName = i.ReportedByUser?.FullName,
-                AssignedUserName = i.AssignedUser?.FullName,
-                MitigationSteps = i.MitigationSteps,
-                CreatedAt = i.CreatedAt,
-                ClosedAt = i.ClosedAt
+                // Strictly DiscoveryDate se 72-hour deadline & overdue calculate karo (CreatedAt fallback nahi)
+                var deadlineUtc = i.DiscoveryDate.AddHours(72);
+                var isOverdue = i.Status != "Closed"
+                                && i.Status != "Mitigated"
+                                && now > deadlineUtc;
+
+                return new BreachResponseDto
+                {
+                    Id = i.Id,
+                    Title = i.Title,
+                    Description = i.Description,
+                    Severity = i.Severity,
+                    EstimatedAffectedRecords = i.EstimatedAffectedRecords,
+                    Status = i.Status,
+                    DiscoveryDate = i.DiscoveryDate,
+                    DeadlineUtc = deadlineUtc,
+                    IsOverdue = isOverdue,
+                    ReporterName = i.ReportedByUser?.FullName,
+                    AssignedUserName = i.AssignedUser?.FullName,
+                    MitigationSteps = i.MitigationSteps,
+                    CreatedAt = i.CreatedAt,
+                    ClosedAt = i.ClosedAt
+                };
             }).ToList();
         }
 
@@ -102,17 +115,19 @@ namespace PrivacyGuard.Services
             if (grievance == null) return "Error: Grievance not found.";
 
             // 2. Naya Breach Incident banao
+            var now = DateTime.UtcNow;
             var newBreach = new DataBreachIncident
             {
                 OrganizationId = orgId,
                 ReportedByUserId = adminId, // Jis Admin ne escalate kiya hai
-                SourceGrievanceId = grievanceId, // 🚨 Grievance se link kar diya
+                SourceGrievanceId = grievanceId, //  Grievance se link kar diya
                 Title = dto.Title,
                 Description = dto.BreachDescription + $"\n\n[Escalated from Grievance Ref: {grievance.ReferenceId}]",
                 Severity = dto.Severity,
                 Status = "Investigating",
-                IncidentDate = DateTime.UtcNow,
-                CreatedAt = DateTime.UtcNow
+                IncidentDate = now,
+                DiscoveryDate = now, // ✅ DPDP 72-hour countdown yahin se start hoga
+                CreatedAt = now
             };
 
             // 3. Breach save karo (Apne Breach Repo ka create method use karo)

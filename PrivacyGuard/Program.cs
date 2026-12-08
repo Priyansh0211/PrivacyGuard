@@ -1,4 +1,5 @@
 ﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
@@ -6,10 +7,12 @@ using PrivacyGuard.Data;
 using PrivacyGuard.Interfaces;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
+using PrivacyGuard.Models;
 using PrivacyGuard.Repositories;
 using PrivacyGuard.Services;
+using System.Net;
 using System.Text;
-using PrivacyGuard.Models;
+using System.Text.Json;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -213,6 +216,35 @@ builder.Services.AddCors(options =>
 });
 
 var app = builder.Build();
+
+app.UseExceptionHandler(errorApp =>
+{
+    errorApp.Run(async context =>
+    {
+        context.Response.ContentType = "application/json";
+
+        var exceptionFeature = context.Features.Get<IExceptionHandlerFeature>();
+        var exception = exceptionFeature?.Error;
+
+        var (statusCode, message) = exception switch
+        {
+            ArgumentException or FormatException => ((int)HttpStatusCode.BadRequest, exception.Message),
+            UnauthorizedAccessException => ((int)HttpStatusCode.Forbidden, "Access denied."),
+            KeyNotFoundException => ((int)HttpStatusCode.NotFound, exception.Message),
+            _ => ((int)HttpStatusCode.InternalServerError, "An unexpected server error occurred.")
+        };
+
+        context.Response.StatusCode = statusCode;
+
+        var response = new
+        {
+            success = false,
+            message
+        };
+
+        await context.Response.WriteAsync(JsonSerializer.Serialize(response));
+    });
+});
 
 // 6. Configure HTTP Request Pipeline
 app.UseSwagger();
