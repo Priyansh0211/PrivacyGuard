@@ -1,7 +1,7 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.DTOs;
-using PrivacyGuard.Filters; // FIX: Permission attribute ke liye
+using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
 using System;
 using System.Security.Claims;
@@ -11,7 +11,7 @@ namespace PrivacyGuard.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
-    [Authorize] // Token zaroori hai
+    [Authorize]
     public class PrivacyRequestController : ControllerBase
     {
         private readonly IPrivacyRequestService _service;
@@ -29,13 +29,25 @@ namespace PrivacyGuard.Controllers
             return claim != null && Guid.TryParse(claim.Value, out organizationId);
         }
 
-        // API 1: User Request Raise karega
+        // Helper: Token se DataPrincipalId nikalne ke liye (body/URL par bharosa nahi)
+        private bool TryGetDataPrincipalId(out Guid dataPrincipalId)
+        {
+            dataPrincipalId = Guid.Empty;
+            var claimValue = User.FindFirstValue("DataPrincipalId")
+                             ?? User.FindFirstValue(ClaimTypes.NameIdentifier);
+            return !string.IsNullOrWhiteSpace(claimValue) && Guid.TryParse(claimValue, out dataPrincipalId);
+        }
+
+        // API 1: User Request Raise karega (DataPrincipalId strictly token se aayega)
         [HttpPost("raise")]
-        [HasPermission("PrivacyRequest.CreatePublic")] // UPDATE: User-facing permission
+        [HasPermission("PrivacyRequest.CreatePublic")]
         public async Task<IActionResult> RaiseRequest([FromBody] CreatePrivacyRequestDto dto)
         {
-            if (!TryGetOrganizationId(out var orgId))
+            if (!TryGetOrganizationId(out var orgId) || !TryGetDataPrincipalId(out var dataPrincipalId))
                 return Forbid();
+
+            // Client body mein kisi aur ki ID bheje toh overwrite kar do
+            dto.DataPrincipalId = dataPrincipalId.ToString();
 
             var result = await _service.RaiseRequestAsync(dto, orgId);
 
@@ -44,7 +56,7 @@ namespace PrivacyGuard.Controllers
 
         // API 2: Admin/DPO Request Resolve karega
         [HttpPut("resolve/{id:guid}")]
-        [HasPermission("PrivacyRequest.Manage")] // UPDATE: Admin-only permission
+        [HasPermission("PrivacyRequest.Manage")]
         public async Task<IActionResult> ResolveRequest(Guid id, [FromBody] ResolvePrivacyRequestDto dto)
         {
             if (!TryGetOrganizationId(out var orgId))
@@ -66,22 +78,36 @@ namespace PrivacyGuard.Controllers
             return Ok(new { Message = "Privacy request resolved successfully." });
         }
 
-        // API 3: User apni saari requests dekhega
-        [HttpGet("my-requests/{dataPrincipalId}")]
-        [HasPermission("PrivacyRequest.ReadPublic")] // UPDATE: User-facing permission
-        public async Task<IActionResult> GetMyRequests(string dataPrincipalId)
+        // API 3A: Recommended route — bina URL ID ke token se apni requests dekhe
+        [HttpGet("my-requests")]
+        [HasPermission("PrivacyRequest.ReadPublic")]
+        public async Task<IActionResult> GetMyRequestsFromToken()
         {
-            if (!TryGetOrganizationId(out var orgId))
+            if (!TryGetOrganizationId(out var orgId) || !TryGetDataPrincipalId(out var dataPrincipalId))
                 return Forbid();
 
-            var requests = await _service.GetMyRequestsAsync(dataPrincipalId, orgId);
+            var requests = await _service.GetMyRequestsAsync(dataPrincipalId.ToString(), orgId);
+            return Ok(requests);
+        }
 
+        // API 3B: Backward-compatible route — agar URL mein ID aaye toh owner match mandatory hai
+        [HttpGet("my-requests/{dataPrincipalId}")]
+        [HasPermission("PrivacyRequest.ReadPublic")]
+        public async Task<IActionResult> GetMyRequests(string dataPrincipalId)
+        {
+            if (!TryGetOrganizationId(out var orgId) || !TryGetDataPrincipalId(out var tokenPrincipalId))
+                return Forbid();
+
+            if (!Guid.TryParse(dataPrincipalId, out var routePrincipalId) || routePrincipalId != tokenPrincipalId)
+                return Forbid();
+
+            var requests = await _service.GetMyRequestsAsync(tokenPrincipalId.ToString(), orgId);
             return Ok(requests);
         }
 
         // API 4: Admin Dashboard Filter & List
         [HttpGet]
-        [HasPermission("PrivacyRequest.View")] // UPDATE: Admin View permission
+        [HasPermission("PrivacyRequest.View")]
         public async Task<IActionResult> GetRequests(
             [FromQuery] string? search,
             [FromQuery] string? status,
@@ -103,7 +129,7 @@ namespace PrivacyGuard.Controllers
 
         // API 5: Get Single Privacy Request Details for Admin
         [HttpGet("{id:guid}/detail")]
-        [HasPermission("PrivacyRequest.View")] // UPDATE: Admin View permission
+        [HasPermission("PrivacyRequest.View")]
         public async Task<IActionResult> GetRequestDetail(Guid id)
         {
             if (!TryGetOrganizationId(out var orgId))
