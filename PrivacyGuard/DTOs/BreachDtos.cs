@@ -35,5 +35,8 @@
         public string? MitigationSteps { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime? ClosedAt { get; set; }
+
+        public DateTime DeadlineUtc { get; set; }
+        public bool IsOverdue { get; set; }
     }
 }

@@ -46,12 +46,17 @@ namespace PrivacyGuard.Controllers
             if (!TryGetOrganizationId(out var orgId) || !TryGetDataPrincipalId(out var dataPrincipalId))
                 return Forbid();
 
-            // Client body mein kisi aur ki ID bheje toh overwrite kar do
             dto.DataPrincipalId = dataPrincipalId.ToString();
 
-            var result = await _service.RaiseRequestAsync(dto, orgId);
-
-            return Ok(new { Message = "Privacy request submitted successfully.", RequestId = result.RequestId });
+            try
+            {
+                var result = await _service.RaiseRequestAsync(dto, orgId);
+                return Ok(new { Message = "Privacy request submitted successfully.", RequestId = result.RequestId });
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new { success = false, message = ex.Message });
+            }
         }
 
         // API 2: Admin/DPO Request Resolve karega

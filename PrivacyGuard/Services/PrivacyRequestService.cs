@@ -26,10 +26,13 @@ namespace PrivacyGuard.Services
         public async Task<PrivacyRequest> RaiseRequestAsync(CreatePrivacyRequestDto requestDto, Guid organizationId)
         {
             if (!Guid.TryParse(requestDto.DataPrincipalId, out var parsedPrincipalId) || parsedPrincipalId == Guid.Empty)
-                throw new UnauthorizedAccessException("Invalid DataPrincipal identity.");
+                throw new ArgumentException("Invalid DataPrincipalId format. Must be a valid GUID.");
 
-            if (!Enum.TryParse<PrivacyRequestType>(requestDto.RequestType, true, out var parsedType))
-                throw new ArgumentException("Invalid privacy request type.");
+            if (string.IsNullOrWhiteSpace(requestDto.RequestType) ||!Enum.TryParse<PrivacyRequestType>(requestDto.RequestType.Trim(), true, out var parsedType) ||
+                !Enum.IsDefined(typeof(PrivacyRequestType), parsedType))
+            {
+                throw new ArgumentException("Invalid request type");
+            }
 
             var newRequest = new PrivacyRequest
             {
