@@ -69,13 +69,24 @@ namespace PrivacyGuard.Controllers
         [HasPermission("Notices.Update")]
         public async Task<IActionResult> UpdateNotice(Guid id, [FromBody] UpdateNoticeDto dto)
         {
+            if(!ModelState.IsValid) return BadRequest(ModelState);
+
             var claim = GetOrgIdClaim();
             if (!claim.isValid) return Unauthorized(new { message = "Invalid Organization Token" });
 
-            var success = await _noticeService.UpdateNoticeAsync(id, dto, claim.orgId);
-            if (!success) return NotFound(new { message = "Notice not found or you don't have access." });
+            try
+            {
+                var success = await _noticeService.UpdateNoticeAsync(id, dto, claim.orgId);
+                if (!success) return NotFound(new { message = "Notice not found or you don't have access." });
 
-            return Ok(new { message = "Notice updated successfully with Template and Purposes." });
+                return Ok(new { message = "Notice updated successfully with Template and Purposes." });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+
+
         }
 
         [HttpPut("{id}/publish")]

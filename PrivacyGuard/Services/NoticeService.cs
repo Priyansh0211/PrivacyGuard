@@ -162,9 +162,36 @@ public async Task<bool> PublishNoticeAsync(Guid id, Guid orgId)
     {
         var notice = await _noticeRepo.GetNoticeByIdAsync(id, orgId);
 
-        if (notice == null || notice.Status == "Published") return false;
+        if (notice == null) return false;
+            
+        if (notice.Status == "Published")
+            throw new InvalidOperationException("Notice is already published.");
 
-        string rawData = $"{notice.Code}-{notice.NoticeTemplateId}-{notice.PurposesJson}-{notice.Version}";
+            if (!notice.NoticeTemplateId.HasValue || notice.NoticeTemplateId.Value == Guid.Empty)
+                throw new InvalidOperationException("Cannot publish notice without a linked Notice Template.");
+
+            var template = await _noticeRepo.GetTemplateByIdAsync(notice.NoticeTemplateId.Value);
+            if (template == null)
+                throw new InvalidOperationException("Linked Notice Template was not found.");
+
+            // 2. Purposes check (bina kam se kam 1 purpose ke publish block)
+            List<string>? purposes = null;
+            if (!string.IsNullOrWhiteSpace(notice.PurposesJson))
+            {
+                try
+                {
+                    purposes = JsonSerializer.Deserialize<List<string>>(notice.PurposesJson);
+                }
+                catch
+                {
+                    purposes = null;
+                }
+            }
+
+            if (purposes == null || !purposes.Any(p => !string.IsNullOrWhiteSpace(p)))
+                throw new InvalidOperationException("Cannot publish notice without at least one data processing purpose.");
+
+            string rawData = $"{notice.Code}-{notice.NoticeTemplateId}-{notice.PurposesJson}-{notice.Version}";
 
         using (var sha256 = SHA256.Create())
         {
