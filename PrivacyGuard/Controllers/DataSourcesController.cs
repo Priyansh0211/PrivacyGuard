@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
 
 namespace PrivacyGuard.Controllers
@@ -24,6 +25,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpGet]
+        [HasPermission("DataSource.View")]
         public async Task<IActionResult> GetAll([FromQuery] Guid? orgUnitId, CancellationToken ct)
         {
             if (!TryGetOrganizationId(out var orgId))
@@ -34,6 +36,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpGet("{id:guid}")]
+        [HasPermission("DataSource.View")]
         public async Task<IActionResult> GetById(Guid id, CancellationToken ct)
         {
             if (!TryGetOrganizationId(out var orgId))
@@ -44,6 +47,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost]
+        [HasPermission("DataSource.Manage")]
         public async Task<IActionResult> Create([FromBody] CreateDataSourceRequest request, CancellationToken ct)
         {
             if (!TryGetOrganizationId(out var orgId))
@@ -65,6 +69,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPut("{id:guid}")]
+        [HasPermission("DataSource.Manage")]
         public async Task<IActionResult> Update(Guid id, [FromBody] UpdateDataSourceRequest request, CancellationToken ct)
         {
             if (!TryGetOrganizationId(out var orgId))
@@ -86,6 +91,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpDelete("{id:guid}")]
+        [HasPermission("DataSource.Manage")]
         public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
         {
             if (!TryGetOrganizationId(out var orgId))
@@ -96,6 +102,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("{id:guid}/test-connection")]
+        [HasPermission("DataSource.Manage")]
         public async Task<IActionResult> TestConnection(Guid id, CancellationToken ct)
         {
             if (!TryGetOrganizationId(out var orgId))

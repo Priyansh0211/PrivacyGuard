@@ -9,16 +9,12 @@ namespace PrivacyGuard.Services
     {
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly ILogger<ComplianceJobWorker> _logger;
-        private readonly string _workerId = $"kavach-worker-{Environment.MachineName}-{Guid.NewGuid():N}"[..36];
-
-        public ComplianceJobWorker(
-            IServiceScopeFactory scopeFactory,
-            ILogger<ComplianceJobWorker> logger)
+        private readonly string _workerId = $"w-{Guid.NewGuid():N}";
+        public ComplianceJobWorker(IServiceScopeFactory scopeFactory,ILogger<ComplianceJobWorker> logger)
         {
             _scopeFactory = scopeFactory;
             _logger = logger;
         }
-
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
             while (!stoppingToken.IsCancellationRequested)

@@ -71,6 +71,11 @@ namespace PrivacyGuard.Interfaces.Services
         Task<int> ProcessDueJobsAsync(
             string workerId,
             int batchSize = 10,
+            CancellationToken cancellationToken = default, Guid? organizationId = null);
+
+        Task<ComplianceJobResponse?> RetryAsync(
+            Guid jobId,
+            Guid organizationId,
             CancellationToken cancellationToken = default);
     }
 }
