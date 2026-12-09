@@ -13,6 +13,8 @@ using PrivacyGuard.Data;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
+using Microsoft.Extensions.Logging;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Services
 {
@@ -21,40 +23,51 @@ namespace PrivacyGuard.Services
         private const string ConnProtectorPurpose = "Kavach.DataSource.ConnectionStrings.v1";
         private const string KeyProtectorPurpose = "Kavach.PrincipalIdentityMap.ExternalKey.v1";
         private static readonly Regex SqlIdentRegex = new(@"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.Compiled);
-
+        private static readonly TimeSpan[] BackoffSchedule =
+        {
+            TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(10),
+            TimeSpan.FromHours(1), TimeSpan.FromHours(6)
+        };
+        private readonly ILogger<ComplianceJobService> _logger;
+        private readonly int _maxAttempts;
+        private readonly TimeSpan _leaseDuration;
         private readonly IComplianceJobRepository _jobRepository;
         private readonly ILegalHoldService _legalHoldService;
         private readonly ApplicationDbContext _context;
         private readonly IDataProtector _connProtector;
         private readonly IDataProtector _keyProtector;
         private readonly byte[] _hmacKeyBytes;
+        private readonly int _chunkSize;
+        private readonly int _commandTimeoutSeconds;
 
-        public ComplianceJobService(
-            IComplianceJobRepository jobRepository,
-            ILegalHoldService legalHoldService,
-            ApplicationDbContext context,
-            IDataProtectionProvider dataProtectionProvider,
-            IConfiguration configuration)
+        public ComplianceJobService(IComplianceJobRepository jobRepository,ILegalHoldService legalHoldService,ApplicationDbContext context,
+            IDataProtectionProvider dataProtectionProvider,IConfiguration configuration, ILogger<ComplianceJobService> logger)
         {
             _jobRepository = jobRepository;
             _legalHoldService = legalHoldService;
             _context = context;
             _connProtector = dataProtectionProvider.CreateProtector(ConnProtectorPurpose);
             _keyProtector = dataProtectionProvider.CreateProtector(KeyProtectorPurpose);
-
+            _logger = logger;
+            _maxAttempts = Math.Clamp(configuration.GetValue<int?>("ConnectorJobs:MaxAttempts") ?? 5, 1, 10);
+            _leaseDuration = TimeSpan.FromMinutes(Math.Clamp(configuration.GetValue<int?>("ConnectorJobs:LeaseMinutes") ?? 10, 1, 60));
+            _chunkSize = Math.Clamp(configuration.GetValue<int?>("ConnectorJobs:ChunkSize") ?? 5000, 100, 50000);
+            _commandTimeoutSeconds = Math.Clamp(configuration.GetValue<int?>("ConnectorJobs:CommandTimeoutSeconds") ?? 120, 10, 900);
+            
             var configuredSecret = configuration["ConnectorSecurity:IdentityHmacSecret"]
                 ?? configuration["Jwt:Key"]
                 ?? "Kavach-Default-Identity-Hmac-Key-Change-In-Production";
             _hmacKeyBytes = SHA256.HashData(Encoding.UTF8.GetBytes(configuredSecret));
         }
 
-        public async Task<ComplianceJobResponse> CreateAndDryRunAsync(
-            Guid organizationId,
-            CreateComplianceJobRequest request,
+        public async Task<ComplianceJobResponse> CreateAndDryRunAsync(Guid organizationId,CreateComplianceJobRequest request,
             CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(request.IdempotencyKey))
                 throw new ArgumentException("IdempotencyKey is required.");
+            if (request.JobType is not (ComplianceJobType.Erasure or ComplianceJobType.RetentionSweep))
+                throw new InvalidOperationException(
+                    $"Job type '{request.JobType}' is not supported yet. Only Erasure and RetentionSweep are available.");
 
             var existing = await _jobRepository.GetByIdempotencyKeyAsync(
                 request.IdempotencyKey.Trim(), organizationId, cancellationToken);
@@ -161,10 +174,7 @@ namespace PrivacyGuard.Services
             return MapToResponse(created);
         }
 
-        public async Task<ComplianceJobResponse?> ApproveAndQueueAsync(
-            Guid jobId,
-            Guid organizationId,
-            Guid approvedByUserId,
+        public async Task<ComplianceJobResponse?> ApproveAndQueueAsync(Guid jobId,Guid organizationId,Guid approvedByUserId,
             CancellationToken cancellationToken = default)
         {
             var job = await _jobRepository.GetByIdAsync(jobId, organizationId, cancellationToken);
@@ -186,10 +196,7 @@ namespace PrivacyGuard.Services
             return MapToResponse(updated);
         }
 
-        public async Task<ComplianceJobResponse?> CancelAsync(
-            Guid jobId,
-            Guid organizationId,
-            CancellationToken cancellationToken = default)
+        public async Task<ComplianceJobResponse?> CancelAsync(Guid jobId,Guid organizationId,CancellationToken cancellationToken = default)
         {
             var job = await _jobRepository.GetByIdAsync(jobId, organizationId, cancellationToken);
             if (job == null)
@@ -207,45 +214,57 @@ namespace PrivacyGuard.Services
             return MapToResponse(updated);
         }
 
-        public async Task<ComplianceJobResponse?> GetByIdAsync(
-            Guid jobId,
-            Guid organizationId,
-            CancellationToken cancellationToken = default)
+        public async Task<ComplianceJobResponse?> GetByIdAsync(Guid jobId,Guid organizationId,CancellationToken cancellationToken = default)
         {
             var job = await _jobRepository.GetByIdAsync(jobId, organizationId, cancellationToken);
             return job == null ? null : MapToResponse(job);
         }
 
-        public async Task<List<ComplianceJobResponse>> GetByOrganizationAsync(
-            Guid organizationId,
-            ComplianceJobStatus? status = null,
-            CancellationToken cancellationToken = default)
+        public async Task<List<ComplianceJobResponse>> GetByOrganizationAsync(Guid organizationId,ComplianceJobStatus? status = null,CancellationToken cancellationToken = default)
         {
             var list = await _jobRepository.GetByOrganizationAsync(organizationId, status, cancellationToken);
             return list.Select(MapToResponse).ToList();
         }
 
-        public async Task<int> ProcessDueJobsAsync(
-            string workerId,
-            int batchSize = 10,
-            CancellationToken cancellationToken = default)
+        public async Task<int> ProcessDueJobsAsync(string workerId,int batchSize = 10,CancellationToken cancellationToken = default,Guid? organizationId = null)
         {
-            var now = DateTime.UtcNow;
-            var claimedJobs = await _jobRepository.ClaimDueJobsAsync(
-                workerId, batchSize, TimeSpan.FromMinutes(5), now, cancellationToken);
+            int processed = 0;
 
-            foreach (var job in claimedJobs)
+            // Ek job claim karo, chalao, fir agla: lease sirf chal rahe job ka rehta hai
+            for (int i = 0; i < batchSize; i++)
             {
-                await ExecuteClaimedJobAsync(job, cancellationToken);
-            }
+                cancellationToken.ThrowIfCancellationRequested();
 
-            return claimedJobs.Count;
+                var job = await _jobRepository.ClaimNextJobAsync(
+                    workerId, _leaseDuration, DateTime.UtcNow, organizationId, cancellationToken);
+
+                if (job == null) break;
+
+                await ExecuteClaimedJobAsync(job, workerId, cancellationToken);
+                processed++;
+            }
+            return processed;
         }
 
-        private async Task ExecuteClaimedJobAsync(ComplianceJob job, CancellationToken cancellationToken)
+        private async Task ExecuteClaimedJobAsync(ComplianceJob job, string workerId, CancellationToken cancellationToken)
         {
             try
             {
+                // Safety: erasure ke alawa koi job type kabhi erasure SQL tak na pahunche
+                if (job.JobType is not (ComplianceJobType.Erasure or ComplianceJobType.RetentionSweep))
+                {
+                    foreach (var s in job.Steps.Where(s => s.Status != ComplianceStepStatus.Completed))
+                    {
+                        s.Status = ComplianceStepStatus.Failed;
+                        s.ErrorSanitized = $"Job type '{job.JobType}' is not supported yet.";
+                        await _jobRepository.UpdateStepAsync(s, cancellationToken);
+                    }
+
+                    await _jobRepository.CompleteAttemptAsync(
+                        job.Id, workerId, ComplianceJobStatus.Failed, null, DateTime.UtcNow, CancellationToken.None);
+                    return;
+                }
+
                 var mappings = await _context.SchemaFieldMappings
                     .AsNoTracking()
                     .Where(m => m.OrganizationId == job.OrganizationId && m.IsActive && !m.IsExemptFromErasure)
@@ -255,6 +274,19 @@ namespace PrivacyGuard.Services
                 {
                     if (step.Status is ComplianceStepStatus.Completed or ComplianceStepStatus.Blocked)
                         continue;
+
+                    // Permanent failure wale step ko baar-baar mat chalao. Admin config theek karke manual retry kare.
+                    if (IsPermanentFailure(step))
+                        continue;
+
+                    // Heartbeat: false ka matlab job cancel hua ya lease kho gaya. Ruk jao, job ki state mat chhedo.
+                    var stillOwner = await _jobRepository.TryExtendLeaseAsync(
+                        job.Id, workerId, DateTime.UtcNow.Add(_leaseDuration), cancellationToken);
+                    if (!stillOwner)
+                    {
+                        _logger.LogWarning("Compliance job {JobId} lost its lease or was cancelled; stopping.", job.Id);
+                        return;
+                    }
 
                     step.Status = ComplianceStepStatus.Running;
                     step.LastAttemptAtUtc = DateTime.UtcNow;
@@ -306,272 +338,280 @@ namespace PrivacyGuard.Services
                     }
                     else
                     {
-                        await ExecuteExternalSqlErasureAsync(job, step, ds, stepMappings, cancellationToken);
+                        await ExecuteExternalSqlErasureAsync(job, step, ds, stepMappings, workerId, cancellationToken);
                     }
                 }
 
-                FinalizeJobStatus(job);
+                var (status, nextAttempt, completedAt) = DecideOutcome(job);
+                await _jobRepository.CompleteAttemptAsync(
+                    job.Id, workerId, status, nextAttempt, completedAt, CancellationToken.None);
             }
-            catch (Exception)
+            catch (LeaseLostException)
             {
-                job.Status = ComplianceJobStatus.Queued;
-                job.NextAttemptAtUtc = DateTime.UtcNow.AddSeconds(30);
-                job.LockedBy = null;
-                job.LockedUntilUtc = null;
+                // Job cancel hua ya lease doosre ko mil gayi: job ki state mat chhedo
+                _logger.LogWarning("Compliance job {JobId} lost its lease during execution; stopping.", job.Id);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // App band ho rahi hai: job turant doosre worker ke liye release karo
+                await _jobRepository.CompleteAttemptAsync(
+                    job.Id, workerId, ComplianceJobStatus.Queued, DateTime.UtcNow, null, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Compliance job {JobId} failed unexpectedly on attempt {Attempt}.", job.Id, job.RetryCount);
+
+                var now = DateTime.UtcNow;
+                var willRetry = job.RetryCount < _maxAttempts;
+                await _jobRepository.CompleteAttemptAsync(
+                    job.Id, workerId,
+                    willRetry ? ComplianceJobStatus.Queued : ComplianceJobStatus.Failed,
+                    willRetry ? now.Add(BackoffFor(job.RetryCount)) : null,
+                    willRetry ? null : now,
+                    CancellationToken.None);
             }
             finally
             {
-                job.LockedBy = null;
-                job.LockedUntilUtc = null;
-                await _jobRepository.UpdateAsync(job, cancellationToken);
+                _context.ChangeTracker.Clear();
             }
         }
-
-        private async Task ExecuteInternalPrincipalErasureAsync(
-            ComplianceJob job,
-            ComplianceJobStep step,
-            List<SchemaFieldMapping> stepMappings,
-            CancellationToken cancellationToken)
+        public async Task<ComplianceJobResponse?> RetryAsync(Guid jobId, Guid organizationId, CancellationToken cancellationToken = default)
         {
-            if (!job.DataPrincipalId.HasValue)
+            var job = await _jobRepository.GetByIdAsync(jobId, organizationId, cancellationToken);
+            if (job == null)
+                return null;
+
+            if (job.Status is not (ComplianceJobStatus.Failed or ComplianceJobStatus.PartiallyCompleted))
+                throw new InvalidOperationException("Only Failed or PartiallyCompleted jobs can be retried.");
+
+            if (job.JobType is not (ComplianceJobType.Erasure or ComplianceJobType.RetentionSweep))
+                throw new InvalidOperationException($"Job type '{job.JobType}' is not supported yet.");
+
+            job.Status = ComplianceJobStatus.Queued;
+            job.RetryCount = 0;
+            job.NextAttemptAtUtc = DateTime.UtcNow;
+            job.CompletedAtUtc = null;
+            job.LockedBy = null;
+            job.LockedUntilUtc = null;
+
+            // Sirf fail hue steps dobara chalenge; Completed/Blocked steps wahi rehte hain
+            foreach (var s in job.Steps.Where(s => s.Status == ComplianceStepStatus.Failed))
             {
-                step.Status = ComplianceStepStatus.Completed;
-                step.VerifiedZeroAfter = true;
-                step.CompletedAtUtc = DateTime.UtcNow;
-                await _jobRepository.UpdateStepAsync(step, cancellationToken);
-                return;
+                s.Status = ComplianceStepStatus.Pending;
+                s.ErrorSanitized = null;
             }
 
-            var principal = await _context.DataPrincipals
-                .FirstOrDefaultAsync(p => p.DataPrincipalId == job.DataPrincipalId.Value
-                                          && p.OrganizationId == job.OrganizationId,
-                    cancellationToken);
+            var updated = await _jobRepository.UpdateAsync(job, cancellationToken);
+            return MapToResponse(updated);
+        }
+        private (ComplianceJobStatus Status, DateTime? NextAttemptAtUtc, DateTime? CompletedAtUtc) DecideOutcome(ComplianceJob job)
+        {
+            var steps = job.Steps;
+            var now = DateTime.UtcNow;
+
+            // Agar koi step active legal hold ki wajah se block hua hai
+            if (steps.Any(s => s.Status == ComplianceStepStatus.Blocked))
+            {
+                return (ComplianceJobStatus.Blocked, null, null);
+            }
+
+            // Agar saare steps complete ho chuke hain
+            if (steps.Count > 0 && steps.All(s => s.Status == ComplianceStepStatus.Completed))
+            {
+                return (ComplianceJobStatus.Completed, null, now);
+            }
+
+            // Sirf transient failures retry hote hain. Permanent (config ki galti) retry se theek nahi hoti.
+            var anyRetryable = steps.Any(s => s.Status == ComplianceStepStatus.Failed && !IsPermanentFailure(s));
+            if (anyRetryable && job.RetryCount < _maxAttempts)
+                return (ComplianceJobStatus.Queued, now.Add(BackoffFor(job.RetryCount)), null);
+
+            // Retry nahi: kuch complete hua to PartiallyCompleted, warna Failed (dead-letter)
+            return steps.Any(s => s.Status == ComplianceStepStatus.Completed)
+                ? (ComplianceJobStatus.PartiallyCompleted, null, now)
+                : (ComplianceJobStatus.Failed, null, now);
+        }
+        private static TimeSpan BackoffFor(int attemptNumber)
+        {
+            var index = Math.Clamp(attemptNumber, 1, BackoffSchedule.Length) - 1;
+            var baseDelay = BackoffSchedule[index];
+            var jitterSeconds = Random.Shared.NextDouble() * 0.2 * baseDelay.TotalSeconds; // 0 se 20%
+            return baseDelay + TimeSpan.FromSeconds(jitterSeconds);
+        }
+        private async Task ExecuteInternalPrincipalErasureAsync(ComplianceJob job,ComplianceJobStep step,List<SchemaFieldMapping> stepMappings,
+            CancellationToken cancellationToken)
+        {
+            var now = DateTime.UtcNow;
+            var principal = job.DataPrincipalId.HasValue
+                ? await _context.DataPrincipals
+                    .Include(p => p.Identifiers)
+                    .FirstOrDefaultAsync(p => p.DataPrincipalId == job.DataPrincipalId.Value
+                                              && p.OrganizationId == job.OrganizationId,
+                        cancellationToken)
+                : null;
 
             if (principal == null)
             {
                 step.Status = ComplianceStepStatus.Completed;
                 step.MatchedRows = 0;
                 step.AffectedRows = 0;
-                step.VerifiedZeroAfter = true;
-                step.CompletedAtUtc = DateTime.UtcNow;
+                step.VerifiedZeroAfter = false;
+                step.ErrorSanitized = "No Kavach principal found for this job; nothing to erase.";
+                step.CompletedAtUtc = now;
                 await _jobRepository.UpdateStepAsync(step, cancellationToken);
                 return;
             }
 
-            int affected = 0;
-            foreach (var m in stepMappings)
+            step.MatchedRows = 1;
+            step.AffectedRows = 0;
+
+            // Retention aur DSAR wala hi anonymizer: password, identifiers, IsActive sab. Pehle se erased ho to chhodo.
+            if (principal.AnonymizedAt == null)
             {
-                var token = BuildMaskToken(m.MaskStrategy, m.ColumnName, principal.DataPrincipalId);
-                switch (m.ColumnName)
-                {
-                    case nameof(DataPrincipal.FullName) when principal.FullName != token:
-                        principal.FullName = token;
-                        affected++;
-                        break;
-                    case nameof(DataPrincipal.DisplayName) when principal.DisplayName != token:
-                        principal.DisplayName = token;
-                        affected++;
-                        break;
-                    case nameof(DataPrincipal.Email) when principal.Email != null:
-                        principal.Email = m.MaskStrategy == MaskStrategyType.Null ? null : $"erased_{principal.DataPrincipalId.ToString("N")[..8]}@redacted.local";
-                        affected++;
-                        break;
-                    case nameof(DataPrincipal.Mobile) when principal.Mobile != null:
-                        principal.Mobile = m.MaskStrategy == MaskStrategyType.Null ? null : "0000000000";
-                        affected++;
-                        break;
-                    case nameof(DataPrincipal.DateOfBirth) when principal.DateOfBirth != null:
-                        principal.DateOfBirth = null;
-                        affected++;
-                        break;
-                }
+                DataPrincipalAnonymizer.Anonymize(principal, now);
+                await _context.SaveChangesAsync(cancellationToken);
+                step.AffectedRows = 1;
             }
 
-            principal.AnonymizedAt ??= DateTime.UtcNow;
-            principal.UpdatedAt = DateTime.UtcNow;
-            await _context.SaveChangesAsync(cancellationToken);
+            // Asli verification: DB se dobara padho
+            var verified = await _context.DataPrincipals
+                .AsNoTracking()
+                .AnyAsync(p => p.DataPrincipalId == principal.DataPrincipalId
+                               && p.AnonymizedAt != null
+                               && p.PasswordHash == null
+                               && !p.IsActive,
+                    cancellationToken);
 
-            step.MatchedRows = 1;
-            step.AffectedRows = affected;
-            step.VerifiedZeroAfter = true;
-            step.Status = ComplianceStepStatus.Completed;
-            step.CompletedAtUtc = DateTime.UtcNow;
+            step.VerifiedZeroAfter = verified;
+            step.CompletedAtUtc = now;
+            if (verified)
+            {
+                step.Status = ComplianceStepStatus.Completed;
+                step.ErrorSanitized = null;
+            }
+            else
+            {
+                step.Status = ComplianceStepStatus.Failed;
+                step.RetryCount += 1;
+                step.ErrorSanitized = "Verification failed: principal still appears active after anonymization.";
+            }
+
             await _jobRepository.UpdateStepAsync(step, cancellationToken);
         }
 
-        private async Task ExecuteExternalSqlErasureAsync(
-            ComplianceJob job,
-            ComplianceJobStep step,
-            DataSourceConfig ds,
-            List<SchemaFieldMapping> stepMappings,
-            CancellationToken cancellationToken)
+        private async Task ExecuteExternalSqlErasureAsync(ComplianceJob job,ComplianceJobStep step,DataSourceConfig ds,List<SchemaFieldMapping> stepMappings,
+            string workerId,CancellationToken cancellationToken)
         {
             if (string.IsNullOrWhiteSpace(ds.EncryptedExecutionConnStr))
             {
                 step.Status = ComplianceStepStatus.Failed;
-                step.ErrorSanitized = "Execution connection string is not configured.";
+                step.ErrorSanitized = "[permanent] Execution connection string is not configured.";
                 step.RetryCount += 1;
-                await _jobRepository.UpdateStepAsync(step, cancellationToken);
-                return;
-            }
-
-            string? lookupValue = null;
-            if (job.DataPrincipalId.HasValue)
-            {
-                var map = await _context.PrincipalIdentityMaps
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(p => p.OrganizationId == job.OrganizationId
-                                              && p.DataSourceId == ds.Id
-                                              && p.DataPrincipalId == job.DataPrincipalId.Value,
-                        cancellationToken);
-
-                if (map != null)
-                {
-                    lookupValue = _keyProtector.Unprotect(map.EncryptedExternalKey);
-                }
-            }
-
-            if (string.IsNullOrWhiteSpace(lookupValue))
-            {
-                step.Status = ComplianceStepStatus.Completed;
-                step.MatchedRows = 0;
-                step.AffectedRows = 0;
-                step.VerifiedZeroAfter = true;
-                step.CompletedAtUtc = DateTime.UtcNow;
                 await _jobRepository.UpdateStepAsync(step, cancellationToken);
                 return;
             }
 
             try
             {
+                // Is source par is principal ki saari linked keys (ek se zyada ho sakti hain)
+                var lookupValues = new List<string>();
+                if (job.DataPrincipalId.HasValue)
+                {
+                    var maps = await _context.PrincipalIdentityMaps
+                        .AsNoTracking()
+                        .Where(p => p.OrganizationId == job.OrganizationId
+                                    && p.DataSourceId == ds.Id
+                                    && p.DataPrincipalId == job.DataPrincipalId.Value)
+                        .ToListAsync(cancellationToken);
+
+                    foreach (var map in maps)
+                    {
+                        var value = _keyProtector.Unprotect(map.EncryptedExternalKey);
+                        if (!string.IsNullOrWhiteSpace(value)) lookupValues.Add(value);
+                    }
+                }
+
+                if (lookupValues.Count == 0)
+                {
+                    step.Status = ComplianceStepStatus.Completed;
+                    step.MatchedRows = 0;
+                    step.AffectedRows = 0;
+                    step.VerifiedZeroAfter = false; // kuch verify karne ko tha hi nahi
+                    step.ErrorSanitized = "No identity link found for this principal in this source; nothing to erase.";
+                    step.CompletedAtUtc = DateTime.UtcNow;
+                    await _jobRepository.UpdateStepAsync(step, cancellationToken);
+                    return;
+                }
+
                 var connStr = _connProtector.Unprotect(ds.EncryptedExecutionConnStr);
                 ValidateSqlConnectionString(connStr);
 
-                await using var conn = new SqlConnection(connStr);
-                await conn.OpenAsync(cancellationToken);
+                var result = await SqlServerErasureExecutor.ExecuteAsync(
+                    connStr,
+                    stepMappings,
+                    lookupValues,
+                    _chunkSize,
+                    _commandTimeoutSeconds,
+                    ct => _jobRepository.TryExtendLeaseAsync(job.Id, workerId, DateTime.UtcNow.Add(_leaseDuration), ct),
+                    cancellationToken);
 
-                int matchedTotal = 0;
-                int affectedTotal = 0;
+                step.MatchedRows = result.MatchedRows;
+                step.AffectedRows = result.AffectedRows;
+                step.VerifiedZeroAfter = result.Verified;
 
-                foreach (var m in stepMappings)
+                if (result.Verified)
                 {
-                    ValidateIdentifier(m.SchemaName);
-                    ValidateIdentifier(m.TableName);
-                    ValidateIdentifier(m.ColumnName);
-                    ValidateIdentifier(m.LookupKeyColumn);
-
-                    var qTable = $"[{m.SchemaName}].[{m.TableName}]";
-                    var qCol = $"[{m.ColumnName}]";
-                    var qKey = $"[{m.LookupKeyColumn}]";
-
-                    var countSql = $"SELECT COUNT(1) FROM {qTable} WHERE {qKey} = @LookupKey AND {qCol} IS NOT NULL;";
-                    await using (var countCmd = new SqlCommand(countSql, conn))
-                    {
-                        countCmd.Parameters.Add("@LookupKey", SqlDbType.NVarChar, 256).Value = lookupValue;
-                        var countObj = await countCmd.ExecuteScalarAsync(cancellationToken);
-                        matchedTotal += Convert.ToInt32(countObj ?? 0);
-                    }
-
-                    string mutationSql;
-                    if (m.ActionOnErase == ErasureActionType.Delete)
-                    {
-                        mutationSql = $"DELETE FROM {qTable} WHERE {qKey} = @LookupKey;";
-                    }
-                    else if (m.ActionOnErase == ErasureActionType.Nullify || m.MaskStrategy == MaskStrategyType.Null)
-                    {
-                        mutationSql = $"UPDATE {qTable} SET {qCol} = NULL WHERE {qKey} = @LookupKey;";
-                    }
-                    else
-                    {
-                        var token = BuildMaskToken(
-                            m.MaskStrategy,
-                            m.ColumnName,
-                            job.DataPrincipalId ?? Guid.NewGuid());
-                        mutationSql = $"UPDATE {qTable} SET {qCol} = @MaskToken WHERE {qKey} = @LookupKey;";
-
-                        await using var maskCmd = new SqlCommand(mutationSql, conn);
-                        maskCmd.Parameters.Add("@MaskToken", SqlDbType.NVarChar, 256).Value = token;
-                        maskCmd.Parameters.Add("@LookupKey", SqlDbType.NVarChar, 256).Value = lookupValue;
-                        affectedTotal += await maskCmd.ExecuteNonQueryAsync(cancellationToken);
-                        continue;
-                    }
-
-                    await using var execCmd = new SqlCommand(mutationSql, conn);
-                    execCmd.Parameters.Add("@LookupKey", SqlDbType.NVarChar, 256).Value = lookupValue;
-                    affectedTotal += await execCmd.ExecuteNonQueryAsync(cancellationToken);
+                    step.Status = ComplianceStepStatus.Completed;
+                    step.ErrorSanitized = null;
+                    step.CompletedAtUtc = DateTime.UtcNow;
+                }
+                else
+                {
+                    step.Status = ComplianceStepStatus.Failed;
+                    step.RetryCount += 1;
+                    step.ErrorSanitized = "Verification failed: data is still present after execution. The job will retry.";
                 }
 
-                step.MatchedRows = matchedTotal;
-                step.AffectedRows = affectedTotal;
-                step.VerifiedZeroAfter = true;
-                step.Status = ComplianceStepStatus.Completed;
-                step.CompletedAtUtc = DateTime.UtcNow;
                 await _jobRepository.UpdateStepAsync(step, cancellationToken);
             }
-            catch (Exception)
+            catch (LeaseLostException)
             {
-                step.Status = ComplianceStepStatus.Failed;
-                step.RetryCount += 1;
-                step.ErrorSanitized = "Execution failed against target SQL Server. Check connectivity and permissions.";
-                await _jobRepository.UpdateStepAsync(step, cancellationToken);
+                throw; // ExecuteClaimedJobAsync isko sambhalega
+            }
+            catch (PermanentErasureException ex)
+            {
+                await FailStepAsync(step, "[permanent] " + ex.Message, cancellationToken);
+            }
+            catch (ArgumentException ex)
+            {
+                // Connection string policy violation (apna hi validator, message me secret nahi)
+                await FailStepAsync(step, "[permanent] " + ex.Message, cancellationToken);
+            }
+            catch (SqlException ex)
+            {
+                var (permanent, message) = SqlServerErasureExecutor.ClassifySqlException(ex);
+                await FailStepAsync(step, permanent ? "[permanent] " + message : message, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "Unexpected error while erasing on data source {DataSourceId} for job {JobId}.", ds.Id, job.Id);
+                await FailStepAsync(step, "Execution failed against the target SQL Server. Check connectivity and permissions.", cancellationToken);
             }
         }
 
-        private static void FinalizeJobStatus(ComplianceJob job)
+        private async Task FailStepAsync(ComplianceJobStep step, string message, CancellationToken cancellationToken)
         {
-            if (job.Steps.Count == 0)
-            {
-                job.Status = ComplianceJobStatus.Completed;
-                job.CompletedAtUtc = DateTime.UtcNow;
-                return;
-            }
-
-            var allBlocked = job.Steps.All(s => s.Status == ComplianceStepStatus.Blocked);
-            var allFailed = job.Steps.All(s => s.Status == ComplianceStepStatus.Failed);
-            var anyIncomplete = job.Steps.Any(s => s.Status is ComplianceStepStatus.Pending
-                                                   or ComplianceStepStatus.Running
-                                                   or ComplianceStepStatus.Failed
-                                                   or ComplianceStepStatus.Blocked);
-
-            if (allBlocked)
-            {
-                job.Status = ComplianceJobStatus.Blocked;
-                job.CompletedAtUtc = DateTime.UtcNow;
-            }
-            else if (allFailed)
-            {
-                job.Status = ComplianceJobStatus.Failed;
-                job.NextAttemptAtUtc = DateTime.UtcNow.AddMinutes(1);
-            }
-            else if (anyIncomplete)
-            {
-                job.Status = ComplianceJobStatus.PartiallyCompleted;
-                job.CompletedAtUtc = DateTime.UtcNow;
-            }
-            else
-            {
-                job.Status = ComplianceJobStatus.Completed;
-                job.CompletedAtUtc = DateTime.UtcNow;
-            }
+            step.Status = ComplianceStepStatus.Failed;
+            step.VerifiedZeroAfter = false;
+            step.RetryCount += 1;
+            step.ErrorSanitized = message.Length > 1000 ? message[..1000] : message;
+            await _jobRepository.UpdateStepAsync(step, cancellationToken);
         }
 
-        private static string BuildMaskToken(MaskStrategyType strategy, string columnName, Guid principalId)
-        {
-            var shortId = principalId.ToString("N")[..10].ToUpperInvariant();
-            return strategy switch
-            {
-                MaskStrategyType.TypeSafeConstant => $"REDACTED_{columnName.ToUpperInvariant()}",
-                MaskStrategyType.PartialMask => $"***_{shortId}",
-                _ => $"TOK_{shortId}"
-            };
-        }
-
-        private static void ValidateIdentifier(string identifier)
-        {
-            if (string.IsNullOrWhiteSpace(identifier) || !SqlIdentRegex.IsMatch(identifier))
-                throw new ArgumentException($"Unsafe SQL identifier: {identifier}");
-        }
-
+        private static bool IsPermanentFailure(ComplianceJobStep step) =>
+            step.Status == ComplianceStepStatus.Failed
+            && step.ErrorSanitized != null
+            && step.ErrorSanitized.StartsWith("[permanent]", StringComparison.Ordinal);
         private static void ValidateSqlConnectionString(string connectionString)
         {
             var builder = new SqlConnectionStringBuilder(connectionString);

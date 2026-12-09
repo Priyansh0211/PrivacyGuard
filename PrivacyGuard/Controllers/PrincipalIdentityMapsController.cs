@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
 
 namespace PrivacyGuard.Controllers
@@ -24,6 +25,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost]
+        [HasPermission("IdentityMap.Manage")]
         public async Task<IActionResult> Link([FromBody] LinkPrincipalIdentityRequest request, CancellationToken ct)
         {
             if (!TryGetOrganizationId(out var orgId))
@@ -49,6 +51,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpGet("by-principal/{dataPrincipalId:guid}")]
+        [HasPermission("IdentityMap.Manage")]
         public async Task<IActionResult> GetByPrincipal(Guid dataPrincipalId, CancellationToken ct)
         {
             if (!TryGetOrganizationId(out var orgId))
@@ -59,6 +62,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpGet("resolve/{dataSourceId:guid}")]
+        [HasPermission("IdentityMap.Manage")]
         public async Task<IActionResult> ResolveByExternalKey(
             Guid dataSourceId,
             [FromQuery] string externalKey,
@@ -72,6 +76,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpDelete("{id:guid}")]
+        [HasPermission("IdentityMap.Manage")]
         public async Task<IActionResult> Unlink(Guid id, CancellationToken ct)
         {
             if (!TryGetOrganizationId(out var orgId))

@@ -1,8 +1,9 @@
-﻿using System.Security.Claims;
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
+using System.Security.Claims;
 
 namespace PrivacyGuard.Controllers
 {
@@ -12,12 +13,10 @@ namespace PrivacyGuard.Controllers
     public class ComplianceJobsController : ControllerBase
     {
         private readonly IComplianceJobService _jobService;
-
         public ComplianceJobsController(IComplianceJobService jobService)
         {
             _jobService = jobService;
         }
-
         private bool TryGetContext(out Guid organizationId, out Guid? userId)
         {
             organizationId = Guid.Empty;
@@ -35,6 +34,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpGet]
+        [HasPermission("ComplianceJob.View")]
         public async Task<IActionResult> GetAll([FromQuery] ComplianceJobStatus? status, CancellationToken ct)
         {
             if (!TryGetContext(out var orgId, out _))
@@ -45,6 +45,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpGet("{id:guid}")]
+        [HasPermission("ComplianceJob.View")]
         public async Task<IActionResult> GetById(Guid id, CancellationToken ct)
         {
             if (!TryGetContext(out var orgId, out _))
@@ -55,6 +56,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("dry-run")]
+        [HasPermission("ComplianceJob.Run")]
         public async Task<IActionResult> CreateAndDryRun([FromBody] CreateComplianceJobRequest request, CancellationToken ct)
         {
             if (!TryGetContext(out var orgId, out _))
@@ -76,6 +78,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("{id:guid}/approve")]
+        [HasPermission("ComplianceJob.Approve")]
         public async Task<IActionResult> ApproveAndQueue(Guid id, CancellationToken ct)
         {
             if (!TryGetContext(out var orgId, out var userId) || !userId.HasValue)
@@ -93,6 +96,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("{id:guid}/cancel")]
+        [HasPermission("ComplianceJob.Run")]
         public async Task<IActionResult> Cancel(Guid id, CancellationToken ct)
         {
             if (!TryGetContext(out var orgId, out _))
@@ -109,14 +113,36 @@ namespace PrivacyGuard.Controllers
             }
         }
 
-        // Manual trigger endpoint for Swagger testing alongside background worker
-        [HttpPost("run-due")]
-        public async Task<IActionResult> RunDueJobs([FromQuery] int batchSize = 10, CancellationToken ct = default)
+        [HttpPost("{id:guid}/retry")]
+        [HasPermission("ComplianceJob.Run")]
+        public async Task<IActionResult> Retry(Guid id, CancellationToken ct)
         {
-            if (!TryGetContext(out _, out _))
+            if (!TryGetContext(out var orgId, out _))
                 return BadRequest(new { message = "OrganizationId claim missing in token." });
 
-            var processed = await _jobService.ProcessDueJobsAsync($"swagger-manual-{Environment.MachineName}", batchSize, ct);
+            try
+            {
+                var job = await _jobService.RetryAsync(id, orgId, ct);
+                return job == null ? NotFound() : Ok(job);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
+        }
+
+        // Manual trigger endpoint for Swagger testing alongside background worker
+        [HttpPost("run-due")]
+        [HasPermission("ComplianceJob.Run")]
+        public async Task<IActionResult> RunDueJobs([FromQuery] int batchSize = 10, CancellationToken ct = default)
+        {
+            if (!TryGetContext(out var orgId, out _))
+                return BadRequest(new { message = "OrganizationId claim missing in token." });
+
+            batchSize = Math.Clamp(batchSize, 1, 50);
+
+            // Sirf caller ki organization ke jobs
+            var processed = await _jobService.ProcessDueJobsAsync($"m-{Guid.NewGuid():N}", batchSize, ct, organizationId: orgId);
             return Ok(new { processedCount = processed });
         }
     }
