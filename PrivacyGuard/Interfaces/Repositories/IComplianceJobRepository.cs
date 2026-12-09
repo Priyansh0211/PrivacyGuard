@@ -19,11 +19,28 @@ namespace PrivacyGuard.Interfaces.Repositories
             ComplianceJobStatus? status = null,
             CancellationToken cancellationToken = default);
 
-        Task<List<ComplianceJob>> ClaimDueJobsAsync(
+        // Atomic claim: sirf ek job, UPDLOCK/READPAST ke saath. Expire hua Running lease bhi wapas uthta hai.
+        Task<ComplianceJob?> ClaimNextJobAsync(
             string workerId,
-            int batchSize,
             TimeSpan leaseDuration,
             DateTime nowUtc,
+            Guid? organizationId = null,
+            CancellationToken cancellationToken = default);
+
+        // Lease tabhi badhta hai jab job abhi bhi isi worker ka aur Running ho (cancel hone par false)
+        Task<bool> TryExtendLeaseAsync(
+            Guid jobId,
+            string workerId,
+            DateTime newLeaseUntilUtc,
+            CancellationToken cancellationToken = default);
+
+        // Attempt ka result tabhi likhta hai jab job abhi bhi isi worker ka aur Running ho
+        Task<bool> CompleteAttemptAsync(
+            Guid jobId,
+            string workerId,
+            ComplianceJobStatus newStatus,
+            DateTime? nextAttemptAtUtc,
+            DateTime? completedAtUtc,
             CancellationToken cancellationToken = default);
 
         Task<ComplianceJob> CreateAsync(
@@ -37,5 +54,6 @@ namespace PrivacyGuard.Interfaces.Repositories
         Task<ComplianceJobStep> UpdateStepAsync(
             ComplianceJobStep step,
             CancellationToken cancellationToken = default);
+
     }
 }

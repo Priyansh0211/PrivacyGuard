@@ -301,6 +301,8 @@ using (var scope = app.Services.CreateScope())
         var context = services.GetRequiredService<PrivacyGuard.Data.ApplicationDbContext>();
         PrivacyGuard.Data.DataSeeder.Initialize(context);
         PrivacyGuard.Data.DataSeeder.HashLegacyPasswords(context);
+        PrivacyGuard.Data.DataSeeder.EnsureConnectorPermissions(context);
+
     }
     catch (Exception ex)
     {
