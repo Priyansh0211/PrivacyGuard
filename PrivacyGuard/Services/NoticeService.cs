@@ -195,7 +195,7 @@ namespace PrivacyGuard.Services
 
             var allOrgNotices = await _noticeRepo.GetAllNoticesAsync(orgId);
             var previousPulished = allOrgNotices.Where(n => n.Id != notice.Id && n.Code.Equals(notice.Code, StringComparison.OrdinalIgnoreCase)
-                && n.Status == "Publised").ToList();
+                && n.Status == "Published").ToList();
 
             foreach(var oldNotice in previousPulished)
             {

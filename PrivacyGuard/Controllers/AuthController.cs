@@ -1,9 +1,11 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Org.BouncyCastle.Bcpg;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Interfaces;
 using PrivacyGuard.Interfaces.Services;
 using System.Security.Claims;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace PrivacyGuard.Controllers
 {
@@ -40,6 +42,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("login")]
+        [EnableRateLimiting("AuthBruteForcePolicy")]
         public async Task<IActionResult> Login([FromBody] LoginDto request)
         {
             var result = await _tenantService.InitiateLoginOtpAsync(request);
@@ -50,6 +53,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("verify-otp")]
+        [EnableRateLimiting("AuthBruteForcePolicy")]
         public async Task<IActionResult> VerifyOtp([FromBody] VerifyOtpDto request)
         {
             var loginIp = GetClientIpAddress();
