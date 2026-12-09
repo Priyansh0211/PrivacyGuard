@@ -83,12 +83,14 @@ namespace PrivacyGuard.Data
                     new Permission { ModuleName = "Notices", ActionName = "Create Notices", SystemName = "Notices.Create" },
                     new Permission { ModuleName = "Notices", ActionName = "Update Notices", SystemName = "Notices.Update" },
                     new Permission { ModuleName = "Notices", ActionName = "Publish Notices", SystemName = "Notices.Publish" }
-
                 };
 
                 context.Permissions.AddRange(permissions);
                 context.SaveChanges();
             }
+
+            // Existing DBs par bhi naye Multi-DB Connector permissions ensure karo
+            EnsureConnectorPermissions(context);
 
             // Agar organization pehle se hai, toh aage ka data seed mat karo
             if (context.Organizations.Any()) return;
@@ -255,6 +257,7 @@ namespace PrivacyGuard.Data
 
                 context.SaveChanges();
             }
+
             // 9. 🟢 SEED NOTICE TEMPLATE & PUBLISHED NOTICE
             if (!context.Notices.Any())
             {
@@ -299,8 +302,8 @@ namespace PrivacyGuard.Data
 
                 context.SaveChanges();
             }
-
         }
+
         // Purane plain text passwords ko ek baar me hash karta hai (hashed ho chuke ko chhoda jata hai)
         public static void HashLegacyPasswords(ApplicationDbContext context)
         {
@@ -318,6 +321,64 @@ namespace PrivacyGuard.Data
 
             if (legacyUsers.Count + legacyPrincipals.Count > 0)
                 context.SaveChanges();
+        }
+
+        public static void EnsureConnectorPermissions(ApplicationDbContext context)
+        {
+            var wanted = new List<Permission>
+            {
+                new() { ModuleName = "Multi-DB Connector", ActionName = "View Data Sources",       SystemName = "DataSource.View" },
+                new() { ModuleName = "Multi-DB Connector", ActionName = "Manage Data Sources",     SystemName = "DataSource.Manage" },
+                new() { ModuleName = "Multi-DB Connector", ActionName = "Manage Schema Mappings",  SystemName = "Mapping.Manage" },
+                new() { ModuleName = "Multi-DB Connector", ActionName = "Manage Identity Links",   SystemName = "IdentityMap.Manage" },
+                new() { ModuleName = "Multi-DB Connector", ActionName = "View Compliance Jobs",    SystemName = "ComplianceJob.View" },
+                new() { ModuleName = "Multi-DB Connector", ActionName = "Run Compliance Jobs",     SystemName = "ComplianceJob.Run" },
+                new() { ModuleName = "Multi-DB Connector", ActionName = "Approve Compliance Jobs", SystemName = "ComplianceJob.Approve" },
+            };
+
+            var wantedNames = wanted.Select(w => w.SystemName).ToList();
+            var existing = context.Permissions
+                .Where(p => wantedNames.Contains(p.SystemName))
+                .Select(p => p.SystemName)
+                .ToHashSet();
+
+            var toAdd = wanted.Where(w => !existing.Contains(w.SystemName)).ToList();
+            if (toAdd.Count > 0)
+            {
+                context.Permissions.AddRange(toAdd);
+                context.SaveChanges();
+            }
+
+            // Existing SuperAdmin / SystemAdmin roles ko bhi naye permissions do
+            var permIds = context.Permissions
+                .Where(p => wantedNames.Contains(p.SystemName))
+                .Select(p => p.Id)
+                .ToList();
+
+            var superRoleIds = context.Roles
+                .Where(r => r.Name == "SuperAdmin" || r.Name == "SystemAdmin")
+                .Select(r => r.Id)
+                .ToList();
+
+            foreach (var roleId in superRoleIds)
+            {
+                var have = context.RolePermissions
+                    .Where(rp => rp.RoleId == roleId && permIds.Contains(rp.PermissionId))
+                    .Select(rp => rp.PermissionId)
+                    .ToHashSet();
+
+                foreach (var pid in permIds.Where(id => !have.Contains(id)))
+                {
+                    context.RolePermissions.Add(new RolePermission
+                    {
+                        Id = Guid.NewGuid(),
+                        RoleId = roleId,
+                        PermissionId = pid
+                    });
+                }
+            }
+
+            context.SaveChanges();
         }
     }
 }

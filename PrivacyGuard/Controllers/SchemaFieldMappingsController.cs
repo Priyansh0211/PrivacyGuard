@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
 
 namespace PrivacyGuard.Controllers
@@ -24,11 +25,8 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpGet("discover/{dataSourceId:guid}")]
-        public async Task<IActionResult> DiscoverColumns(
-            Guid dataSourceId,
-            [FromQuery] string? schema,
-            [FromQuery] string? table,
-            CancellationToken ct)
+        [HasPermission("SchemaFieldMapping.Manage")]
+        public async Task<IActionResult> DiscoverColumns(Guid dataSourceId,[FromQuery] string? schema,[FromQuery] string? table,CancellationToken ct)
         {
             if (!TryGetOrganizationId(out var orgId))
                 return BadRequest(new { message = "OrganizationId claim missing in token." });
@@ -49,10 +47,8 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpGet("by-datasource/{dataSourceId:guid}")]
-        public async Task<IActionResult> GetByDataSource(
-            Guid dataSourceId,
-            [FromQuery] bool includeInactive = false,
-            CancellationToken ct = default)
+        [HasPermission("DataSource.View")]
+        public async Task<IActionResult> GetByDataSource(Guid dataSourceId,[FromQuery] bool includeInactive = false,CancellationToken ct = default)
         {
             if (!TryGetOrganizationId(out var orgId))
                 return BadRequest(new { message = "OrganizationId claim missing in token." });
@@ -62,6 +58,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpGet("by-inventory/{dataInventoryId:guid}")]
+        [HasPermission("DataSource.View")]
         public async Task<IActionResult> GetByDataInventory(Guid dataInventoryId, CancellationToken ct)
         {
             if (!TryGetOrganizationId(out var orgId))
@@ -82,6 +79,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost]
+        [HasPermission("Mapping.Manage")]
         public async Task<IActionResult> Create([FromBody] CreateSchemaFieldMappingRequest request, CancellationToken ct)
         {
             if (!TryGetOrganizationId(out var orgId))
@@ -107,6 +105,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPut("{id:guid}")]
+        [HasPermission("Mapping.Manage")]
         public async Task<IActionResult> Update(Guid id, [FromBody] UpdateSchemaFieldMappingRequest request, CancellationToken ct)
         {
             if (!TryGetOrganizationId(out var orgId))
@@ -132,6 +131,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpDelete("{id:guid}")]
+        [HasPermission("Mapping.Manage")]
         public async Task<IActionResult> Deactivate(Guid id, CancellationToken ct)
         {
             if (!TryGetOrganizationId(out var orgId))
