@@ -25,17 +25,23 @@ namespace PrivacyGuard.Services
 
         public async Task<PrivacyRequest> RaiseRequestAsync(CreatePrivacyRequestDto requestDto, Guid organizationId)
         {
-            // Parse String from DTO to Enum for Model
-            Enum.TryParse<PrivacyRequestType>(requestDto.RequestType, true, out var parsedType);
+            if (!Guid.TryParse(requestDto.DataPrincipalId, out var parsedPrincipalId) || parsedPrincipalId == Guid.Empty)
+                throw new ArgumentException("Invalid DataPrincipalId format. Must be a valid GUID.");
+
+            if (string.IsNullOrWhiteSpace(requestDto.RequestType) ||!Enum.TryParse<PrivacyRequestType>(requestDto.RequestType.Trim(), true, out var parsedType) ||
+                !Enum.IsDefined(typeof(PrivacyRequestType), parsedType))
+            {
+                throw new ArgumentException("Invalid request type");
+            }
 
             var newRequest = new PrivacyRequest
             {
-                DataPrincipalId = Guid.Parse(requestDto.DataPrincipalId),
+                DataPrincipalId = parsedPrincipalId,
                 OrganizationId = organizationId,
                 ReferenceId = $"DSR-{DateTime.UtcNow.Year}-{Guid.NewGuid().ToString().Substring(0, 6).ToUpper()}",
                 RequestType = parsedType,
                 RequestDetails = requestDto.RequestDetails,
-                Status = PrivacyRequestStatus.Submitted, // Enum instead of "Pending"
+                Status = PrivacyRequestStatus.Submitted,
                 CreatedAt = DateTime.UtcNow
             };
 

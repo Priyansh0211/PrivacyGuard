@@ -32,13 +32,19 @@ namespace PrivacyGuard.Repositories
         public async Task<List<User>> GetStaffByOrganizationIdAsync(Guid organizationId)
         {
             return await _context.Users
-                .AsNoTracking()
-                .Include(u => u.OrgUnit)   // Branch name ke liye
-                .Include(u => u.UserRole)  // Role name ke liye (pehle missing tha)
-                .Where(u => u.OrganizationId == organizationId
-                            && (u.UserRole == null || u.UserRole.Name != "DataPrincipal"))
-                .OrderBy(u => u.FullName)
-                .ToListAsync();
+                 .AsNoTracking()
+                 .Include(u => u.OrgUnit)  
+                 .Include(u => u.UserRole) 
+                 .Where(u => u.OrganizationId == organizationId
+                             // 1. Legacy "DataPrincipal" role wale users exclude karo
+                             && (u.UserRole == null || u.UserRole.Name != "DataPrincipal")
+                             // 2. Jo customers DataPrincipals table mein hain (chahe RoleId null / 'Unassigned' ho), unhe exclude karo
+                             && !_context.DataPrincipals.Any(dp =>
+                                 dp.OrganizationId == organizationId &&
+                                 (dp.DataPrincipalId == u.UserId ||
+                                  (!string.IsNullOrEmpty(dp.Email) && dp.Email.ToLower() == u.Email.ToLower()))))
+                 .OrderBy(u => u.FullName)
+                 .ToListAsync();
         }
         public async Task<Role?> GetRoleInOrganizationAsync(Guid roleId, Guid organizationId)
         {

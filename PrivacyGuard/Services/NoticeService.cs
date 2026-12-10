@@ -111,40 +111,41 @@ namespace PrivacyGuard.Services
             if (notice.Status == "Published")
                 throw new InvalidOperationException("Published notice cannot be edited directly. Create a new version.");
 
-            // 1. Template Mapping & Purpose Merging
+            // Bug #2 Fix: Template DB mein na mile toh KeyNotFoundException throw karo
             var template = await _noticeRepo.GetTemplateByIdAsync(dto.NoticeTemplateId);
-            if (template != null)
+            if (template == null)
+                throw new KeyNotFoundException("Notice template not found.");
+
+            notice.NoticeTemplateId = template.Id;
+            notice.LogoUrl = template.LogoUrl;
+            notice.PrimaryColor = template.PrimaryColor;
+            notice.Layout = template.Layout;
+
+            List<string> finalPurposes = new List<string>();
+
+            // Add Template default purposes
+            if (!string.IsNullOrWhiteSpace(template.PurposesJson) && template.PurposesJson != "[]")
             {
-                notice.NoticeTemplateId = template.Id;
-                notice.LogoUrl = template.LogoUrl;
-                notice.PrimaryColor = template.PrimaryColor;
-                notice.Layout = template.Layout;
-
-                List<string> finalPurposes = new List<string>();
-
-                // Add Template default purposes
-                if (!string.IsNullOrWhiteSpace(template.PurposesJson) && template.PurposesJson != "[]")
+                try
                 {
-                    try
-                    {
-                        var templatePurposes = JsonSerializer.Deserialize<List<string>>(template.PurposesJson);
-                        if (templatePurposes != null) finalPurposes.AddRange(templatePurposes);
-                    }
-                    catch { }
+                    var templatePurposes = JsonSerializer.Deserialize<List<string>>(template.PurposesJson);
+                    if (templatePurposes != null) finalPurposes.AddRange(templatePurposes);
                 }
-
-                // Add user selected purposes
-                if (dto.Purposes != null && dto.Purposes.Any())
-                {
-                    finalPurposes.AddRange(dto.Purposes);
-                }
-
-                // Remove duplicates and save
-                finalPurposes = finalPurposes.Distinct().ToList();
-                notice.PurposesJson = JsonSerializer.Serialize(finalPurposes);
+                catch { }
             }
 
-            var newTranslations = dto.Translations.Select(t => new NoticeTranslation
+            // Add user selected purposes
+            if (dto.Purposes != null && dto.Purposes.Any())
+            {
+                finalPurposes.AddRange(dto.Purposes);
+            }
+
+            // Remove duplicates and save
+            finalPurposes = finalPurposes.Distinct().ToList();
+            notice.PurposesJson = JsonSerializer.Serialize(finalPurposes);
+
+            // Bug #3 Fix: Null-safe Translations handling
+            var newTranslations = (dto.Translations ?? new List<TranslationDto>()).Select(t => new NoticeTranslation
             {
                 LanguageCode = t.LanguageCode,
                 Title = t.Title,
@@ -154,15 +155,56 @@ namespace PrivacyGuard.Services
 
             await _noticeRepo.UpdateNoticeWithTranslationsAsync(notice, newTranslations);
 
-           
             return true;
         }
 
-public async Task<bool> PublishNoticeAsync(Guid id, Guid orgId)
+        public async Task<bool> PublishNoticeAsync(Guid id, Guid orgId)
     {
         var notice = await _noticeRepo.GetNoticeByIdAsync(id, orgId);
 
-        if (notice == null || notice.Status == "Published") return false;
+        if (notice == null) return false;
+            
+        if (notice.Status == "Published")
+            throw new InvalidOperationException("Notice is already published.");
+
+            if (notice.NoticeTemplateId == Guid.Empty)
+                throw new InvalidOperationException("Cannot publish notice without a linked Notice Template.");
+
+            var template = await _noticeRepo.GetTemplateByIdAsync(notice.NoticeTemplateId.Value);
+            if (template == null)
+                throw new InvalidOperationException("Linked Notice Template was not found.");
+
+            // 2. Purposes check (bina kam se kam 1 purpose ke publish block)
+            List<string>? purposes = null;
+            if (!string.IsNullOrWhiteSpace(notice.PurposesJson))
+            {
+                try
+                {
+                    purposes = JsonSerializer.Deserialize<List<string>>(notice.PurposesJson);
+                }
+                catch
+                {
+                    purposes = null;
+                }
+            }
+
+            if (purposes == null || !purposes.Any(p => !string.IsNullOrWhiteSpace(p)))
+                throw new InvalidOperationException("Cannot publish notice without at least one data processing purpose.");
+
+
+
+            var allOrgNotices = await _noticeRepo.GetAllNoticesAsync(orgId);
+            var previousPulished = allOrgNotices.Where(n => n.Id != notice.Id && n.Code.Equals(notice.Code, StringComparison.OrdinalIgnoreCase)
+                && n.Status == "Published").ToList();
+
+            foreach(var oldNotice in previousPulished)
+            {
+                oldNotice.Status = "Archived";
+                await _noticeRepo.UpdateNoticeAsync(oldNotice);
+            }
+
+
+
 
         string rawData = $"{notice.Code}-{notice.NoticeTemplateId}-{notice.PurposesJson}-{notice.Version}";
 
@@ -174,7 +216,7 @@ public async Task<bool> PublishNoticeAsync(Guid id, Guid orgId)
         }
 
         notice.Status = "Published";
-
+        notice.PublishedAt = DateTime.UtcNow;
         await _noticeRepo.UpdateNoticeAsync(notice);
 
         return true;

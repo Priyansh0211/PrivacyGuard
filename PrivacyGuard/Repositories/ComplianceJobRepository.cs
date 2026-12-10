@@ -2,6 +2,8 @@
 using PrivacyGuard.Data;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Models;
+using System.Data;
+using Microsoft.Data.SqlClient;
 
 namespace PrivacyGuard.Repositories
 {
@@ -60,60 +62,100 @@ namespace PrivacyGuard.Repositories
                 .ToListAsync(cancellationToken);
         }
 
-        public async Task<List<ComplianceJob>> ClaimDueJobsAsync(
-            string workerId,
-            int batchSize,
-            TimeSpan leaseDuration,
-            DateTime nowUtc,
+        public async Task<ComplianceJob?> ClaimNextJobAsync(string workerId,TimeSpan leaseDuration,DateTime nowUtc,Guid? organizationId = null,
             CancellationToken cancellationToken = default)
         {
-            var candidates = await _context.ComplianceJobs
+            const string sql = @"
+            ;WITH next_job AS (
+                SELECT TOP (1) *
+                FROM dbo.ComplianceJobs WITH (UPDLOCK, READPAST, ROWLOCK)
+                WHERE ( Status = @queued
+                        OR (Status = @running AND LockedUntilUtc IS NOT NULL AND LockedUntilUtc < @now) )
+                  AND (NextAttemptAtUtc IS NULL OR NextAttemptAtUtc <= @now)
+                  AND (@org IS NULL OR OrganizationId = @org)
+                ORDER BY COALESCE(NextAttemptAtUtc, CreatedAtUtc)
+            )
+            UPDATE next_job
+               SET Status = @running,
+                   LockedBy = @worker,
+                   LockedUntilUtc = @lease,
+                   RetryCount = RetryCount + 1
+            OUTPUT inserted.Id;";
+
+            var connection = _context.Database.GetDbConnection();
+            var wasClosed = connection.State != ConnectionState.Open;
+            if (wasClosed) await connection.OpenAsync(cancellationToken);
+
+            Guid? claimedId = null;
+            try
+            {
+                await using var cmd = connection.CreateCommand();
+                cmd.CommandText = sql;
+                cmd.Parameters.Add(new SqlParameter("@queued", SqlDbType.Int) { Value = (int)ComplianceJobStatus.Queued });
+                cmd.Parameters.Add(new SqlParameter("@running", SqlDbType.Int) { Value = (int)ComplianceJobStatus.Running });
+                cmd.Parameters.Add(new SqlParameter("@now", SqlDbType.DateTime2) { Value = nowUtc });
+                cmd.Parameters.Add(new SqlParameter("@lease", SqlDbType.DateTime2) { Value = nowUtc.Add(leaseDuration) });
+                cmd.Parameters.Add(new SqlParameter("@worker", SqlDbType.NVarChar, 100) { Value = workerId });
+                cmd.Parameters.Add(new SqlParameter("@org", SqlDbType.UniqueIdentifier)
+                {
+                    Value = organizationId.HasValue ? organizationId.Value : DBNull.Value
+                });
+
+                var result = await cmd.ExecuteScalarAsync(cancellationToken);
+                if (result is Guid g) claimedId = g;
+            }
+            finally
+            {
+                if (wasClosed) await connection.CloseAsync();
+            }
+
+            if (claimedId == null) return null;
+
+            // Raw SQL ke baad fresh state load karo
+            _context.ChangeTracker.Clear();
+            return await _context.ComplianceJobs
                 .Include(j => j.Steps)
                 .ThenInclude(s => s.DataSource)
-                .Where(j => j.Status == ComplianceJobStatus.Queued
-                            && (j.NextAttemptAtUtc == null || j.NextAttemptAtUtc <= nowUtc)
-                            && (j.LockedUntilUtc == null || j.LockedUntilUtc <= nowUtc))
-                .OrderBy(j => j.NextAttemptAtUtc ?? j.CreatedAtUtc)
-                .Take(batchSize)
-                .ToListAsync(cancellationToken);
-
-            foreach (var job in candidates)
-            {
-                job.Status = ComplianceJobStatus.Running;
-                job.LockedBy = workerId;
-                job.LockedUntilUtc = nowUtc.Add(leaseDuration);
-                job.RetryCount += 1;
-            }
-
-            if (candidates.Count > 0)
-            {
-                await _context.SaveChangesAsync(cancellationToken);
-            }
-
-            return candidates;
+                .FirstOrDefaultAsync(j => j.Id == claimedId.Value, cancellationToken);
         }
 
-        public async Task<ComplianceJob> CreateAsync(
-            ComplianceJob entity,
-            CancellationToken cancellationToken = default)
+        public async Task<bool> TryExtendLeaseAsync(
+            Guid jobId, string workerId, DateTime newLeaseUntilUtc, CancellationToken cancellationToken = default)
+        {
+            var rows = await _context.ComplianceJobs
+                .Where(j => j.Id == jobId && j.LockedBy == workerId && j.Status == ComplianceJobStatus.Running)
+                .ExecuteUpdateAsync(s => s.SetProperty(j => j.LockedUntilUtc, newLeaseUntilUtc), cancellationToken);
+            return rows > 0;
+        }
+
+        public async Task<bool> CompleteAttemptAsync(
+            Guid jobId, string workerId, ComplianceJobStatus newStatus,
+            DateTime? nextAttemptAtUtc, DateTime? completedAtUtc, CancellationToken cancellationToken = default)
+        {
+            var rows = await _context.ComplianceJobs
+                .Where(j => j.Id == jobId && j.LockedBy == workerId && j.Status == ComplianceJobStatus.Running)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(j => j.Status, newStatus)
+                    .SetProperty(j => j.NextAttemptAtUtc, nextAttemptAtUtc)
+                    .SetProperty(j => j.CompletedAtUtc, completedAtUtc)
+                    .SetProperty(j => j.LockedBy, (string?)null)
+                    .SetProperty(j => j.LockedUntilUtc, (DateTime?)null),
+                    cancellationToken);
+            return rows > 0;
+        }
+        public async Task<ComplianceJob> CreateAsync(ComplianceJob entity,CancellationToken cancellationToken = default)
         {
             _context.ComplianceJobs.Add(entity);
             await _context.SaveChangesAsync(cancellationToken);
             return entity;
         }
-
-        public async Task<ComplianceJob> UpdateAsync(
-            ComplianceJob entity,
-            CancellationToken cancellationToken = default)
+        public async Task<ComplianceJob> UpdateAsync(ComplianceJob entity,CancellationToken cancellationToken = default)
         {
             _context.ComplianceJobs.Update(entity);
             await _context.SaveChangesAsync(cancellationToken);
             return entity;
         }
-
-        public async Task<ComplianceJobStep> UpdateStepAsync(
-            ComplianceJobStep step,
-            CancellationToken cancellationToken = default)
+        public async Task<ComplianceJobStep> UpdateStepAsync(ComplianceJobStep step,CancellationToken cancellationToken = default)
         {
             _context.ComplianceJobSteps.Update(step);
             await _context.SaveChangesAsync(cancellationToken);

@@ -1,4 +1,5 @@
 ﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
@@ -6,10 +7,13 @@ using PrivacyGuard.Data;
 using PrivacyGuard.Interfaces;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
+using PrivacyGuard.Models;
 using PrivacyGuard.Repositories;
 using PrivacyGuard.Services;
+using System.Net;
 using System.Text;
-using PrivacyGuard.Models;
+using System.Text.Json;
+using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -212,16 +216,76 @@ builder.Services.AddCors(options =>
     });
 });
 
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        context.HttpContext.Response.ContentType = "application/json";
+        await context.HttpContext.Response.WriteAsJsonAsync(new
+        {
+            message = "Too many authentication attempts. Please try again after 1 minute."
+        }, cancellationToken);
+    };
+
+    // Auth endpoints (login, verify-otp, forgot-password, reset-password) ke liye strict policy
+    options.AddPolicy("AuthBruteForcePolicy", httpContext =>
+    {
+        var ipAddress = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: ipAddress,
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,                      // 1 minute mein max 10 attempts
+                Window = TimeSpan.FromMinutes(1),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0                        // Extra requests queue nahi hongi, seedha 429
+            });
+    });
+});
+
 var app = builder.Build();
 
-// 6. Configure HTTP Request Pipeline
-app.UseSwagger();
-app.UseSwaggerUI();
+app.UseExceptionHandler(errorApp =>
+{
+    errorApp.Run(async context =>
+    {
+        context.Response.ContentType = "application/json";
+
+        var exceptionFeature = context.Features.Get<IExceptionHandlerFeature>();
+        var exception = exceptionFeature?.Error;
+
+        var (statusCode, message) = exception switch
+        {
+            ArgumentException or FormatException => ((int)HttpStatusCode.BadRequest, exception.Message),
+            UnauthorizedAccessException => ((int)HttpStatusCode.Forbidden, "Access denied."),
+            KeyNotFoundException => ((int)HttpStatusCode.NotFound, exception.Message),
+            _ => ((int)HttpStatusCode.InternalServerError, "An unexpected server error occurred.")
+        };
+
+        context.Response.StatusCode = statusCode;
+
+        var response = new
+        {
+            success = false,
+            message
+        };
+
+        await context.Response.WriteAsync(JsonSerializer.Serialize(response));
+    });
+});
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
 
 app.UseHttpsRedirection();
 app.UseRouting();
 app.UseCors("KavachCors");
-
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -237,6 +301,8 @@ using (var scope = app.Services.CreateScope())
         var context = services.GetRequiredService<PrivacyGuard.Data.ApplicationDbContext>();
         PrivacyGuard.Data.DataSeeder.Initialize(context);
         PrivacyGuard.Data.DataSeeder.HashLegacyPasswords(context);
+        PrivacyGuard.Data.DataSeeder.EnsureConnectorPermissions(context);
+
     }
     catch (Exception ex)
     {

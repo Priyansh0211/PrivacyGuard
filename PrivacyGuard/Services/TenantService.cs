@@ -21,6 +21,10 @@ namespace PrivacyGuard.Services
         private readonly IMemoryCache _cache;
         private readonly IEmailService _emailService;
 
+
+        private const int MaxFailedAttempts = 5;
+        private static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
+
         public TenantService(
             ITenantRepository tenantRepository,
             IConfiguration configuration,
@@ -100,10 +104,26 @@ namespace PrivacyGuard.Services
         public async Task<(bool IsSuccess, string Message)> InitiateLoginOtpAsync(LoginDto request)
         {
             var normalizedEmail = request.Email.Trim();
+
+            if (IsAccountLockedOut(normalizedEmail, out int mins))
+                return (false, $"Account temporarily locked due to multiple failed attempts. Try again in {mins} minute(s).");
+
             var validation = await ValidateCredentialsAsync(normalizedEmail, request.Password);
 
             if (!validation.IsValid)
+            {
+                // Sirf invalid credentials par attempt count ghatao (disabled account par nahi)
+                if (validation.ErrorMessage == "Invalid email or password")
+                {
+                    var (isLockedNow, remaining) = RecordFailedAttempt(normalizedEmail);
+                    if (isLockedNow)
+                        return (false, $"Too many failed attempts. Your account is locked for {(int)LockoutDuration.TotalMinutes} minutes.");
+
+                    return (false, $"Invalid email or password. {remaining} attempt(s) remaining before account lockout.");
+                }
+
                 return (false, validation.ErrorMessage);
+            }
 
             var otp = RandomNumberGenerator.GetInt32(100000, 999999).ToString();
             var cacheKey = GetOtpCacheKey(normalizedEmail);
@@ -114,16 +134,28 @@ namespace PrivacyGuard.Services
             return (true, "OTP sent to your email address. Valid for 5 minutes.");
         }
 
+
         // STEP 2: OTP verify karke rehash upgrade, JWT token aur audit log generate karna
         public async Task<(bool IsSuccess, string Token, string ErrorMessage)> VerifyOtpAndLoginAsync(VerifyOtpDto request, string? loginIp)
         {
             var normalizedEmail = request.Email.Trim();
+
+            if (IsAccountLockedOut(normalizedEmail, out int mins))
+                return (false, string.Empty, $"Account temporarily locked due to multiple failed attempts. Try again in {mins} minute(s).");
+
             var cacheKey = GetOtpCacheKey(normalizedEmail);
 
             if (!_cache.TryGetValue(cacheKey, out string? cachedOtp) || cachedOtp != request.Otp.Trim())
-                return (false, string.Empty, "Invalid or expired OTP");
+            {
+                var (isLockedNow, remaining) = RecordFailedAttempt(normalizedEmail);
+                if (isLockedNow)
+                    return (false, string.Empty, $"Too many failed attempts. Your account is locked for {(int)LockoutDuration.TotalMinutes} minutes.");
+
+                return (false, string.Empty, $"Invalid or expired OTP. {remaining} attempt(s) remaining before account lockout.");
+            }
 
             _cache.Remove(cacheKey);
+            ClearFailedAttempts(normalizedEmail);
 
             var user = await _tenantRepository.GetUserByEmailAsync(normalizedEmail);
 
@@ -547,5 +579,45 @@ namespace PrivacyGuard.Services
         }
 
         private static string GetForgotOtpCacheKey(string email) => $"FORGOT_OTP_{email.ToLowerInvariant()}";
+
+
+        private bool IsAccountLockedOut(string normalizedEmail, out int remainingMinutes)
+        {
+            var lockKey = $"AUTH_LOCK_{normalizedEmail.ToLowerInvariant()}";
+            if (_cache.TryGetValue(lockKey, out DateTime lockedUntilUtc) && lockedUntilUtc > DateTime.UtcNow)
+            {
+                remainingMinutes = Math.Max(1, (int)Math.Ceiling((lockedUntilUtc - DateTime.UtcNow).TotalMinutes));
+                return true;
+            }
+
+            remainingMinutes = 0;
+            return false;
+        }
+
+        private (bool IsLockedNow, int RemainingAttempts) RecordFailedAttempt(string normalizedEmail)
+        {
+            var lower = normalizedEmail.ToLowerInvariant();
+            var failKey = $"AUTH_FAIL_{lower}";
+            var lockKey = $"AUTH_LOCK_{lower}";
+
+            int attempts = _cache.TryGetValue(failKey, out int current) ? current + 1 : 1;
+
+            if (attempts >= MaxFailedAttempts)
+            {
+                _cache.Set(lockKey, DateTime.UtcNow.Add(LockoutDuration), LockoutDuration);
+                _cache.Remove(failKey);
+                return (true, 0);
+            }
+
+            _cache.Set(failKey, attempts, LockoutDuration);
+            return (false, MaxFailedAttempts - attempts);
+        }
+        private void ClearFailedAttempts(string normalizedEmail)
+        {
+            var lower = normalizedEmail.ToLowerInvariant();
+            _cache.Remove($"AUTH_FAIL_{lower}");
+            _cache.Remove($"AUTH_LOCK_{lower}");
+        }
+
     }
 }
