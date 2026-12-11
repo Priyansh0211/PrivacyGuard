@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using PrivacyGuard.Connectors;
 using PrivacyGuard.Data;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
@@ -39,10 +40,13 @@ namespace PrivacyGuard.Services
         private readonly byte[] _hmacKeyBytes;
         private readonly int _chunkSize;
         private readonly int _commandTimeoutSeconds;
+        private readonly ConnectorNetworkGuard _networkGuard;
 
         public ComplianceJobService(IComplianceJobRepository jobRepository,ILegalHoldService legalHoldService,ApplicationDbContext context,
-            IDataProtectionProvider dataProtectionProvider,IConfiguration configuration, ILogger<ComplianceJobService> logger)
+            IDataProtectionProvider dataProtectionProvider,IConfiguration configuration, ILogger<ComplianceJobService> logger,
+            ConnectorNetworkGuard networkGuard)
         {
+            _networkGuard = networkGuard;
             _jobRepository = jobRepository;
             _legalHoldService = legalHoldService;
             _context = context;
@@ -336,6 +340,15 @@ namespace PrivacyGuard.Services
                     {
                         await ExecuteInternalPrincipalErasureAsync(job, step, stepMappings, cancellationToken);
                     }
+                    else if (ds.DbType != DataSourceDbType.SqlServer)
+                    {
+                        // Discovery and mapping already work for MySQL/PostgreSQL; their erasure
+                        // executors come in a later step. Fail clearly instead of sending
+                        // SQL Server syntax to another engine.
+                        await FailStepAsync(step,
+                            $"[permanent] Erasure execution for {ds.DbType} sources is not available yet.",
+                            cancellationToken);
+                    }
                     else
                     {
                         await ExecuteExternalSqlErasureAsync(job, step, ds, stepMappings, workerId, cancellationToken);
@@ -544,7 +557,8 @@ namespace PrivacyGuard.Services
                 }
 
                 var connStr = _connProtector.Unprotect(ds.EncryptedExecutionConnStr);
-                ValidateSqlConnectionString(connStr);
+                var host = ValidateSqlConnectionString(connStr);
+                await _networkGuard.EnsureAllowedAsync(host, cancellationToken);
 
                 var result = await SqlServerErasureExecutor.ExecuteAsync(
                     connStr,
@@ -612,7 +626,11 @@ namespace PrivacyGuard.Services
             step.Status == ComplianceStepStatus.Failed
             && step.ErrorSanitized != null
             && step.ErrorSanitized.StartsWith("[permanent]", StringComparison.Ordinal);
-        private static void ValidateSqlConnectionString(string connectionString)
+        /// <summary>
+        /// TLS / login policy checks. Returns the host so the caller can run the shared
+        /// ConnectorNetworkGuard (which honours Connectors:AllowPrivateNetworkTargets).
+        /// </summary>
+        private static string ValidateSqlConnectionString(string connectionString)
         {
             var builder = new SqlConnectionStringBuilder(connectionString);
             if (string.IsNullOrWhiteSpace(builder.DataSource) || string.IsNullOrWhiteSpace(builder.InitialCatalog))
@@ -620,27 +638,10 @@ namespace PrivacyGuard.Services
             if (builder.IntegratedSecurity || !string.IsNullOrWhiteSpace(builder.AttachDBFilename) || !builder.Encrypt)
                 throw new ArgumentException("Connection string violates TLS or security policy.");
 
-            var host = builder.DataSource.Split(',')[0].Split('\\')[0].Trim().Trim('[', ']');
-            if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("Localhost target is not permitted.");
-
-            if (IPAddress.TryParse(host, out var ip))
-            {
-                if (IPAddress.IsLoopback(ip) || ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal)
-                    throw new ArgumentException("Restricted IP address is not permitted.");
-
-                var bytes = ip.GetAddressBytes();
-                if (ip.AddressFamily == AddressFamily.InterNetwork && bytes.Length == 4)
-                {
-                    if (bytes[0] == 10 || bytes[0] == 127
-                        || (bytes[0] == 169 && bytes[1] == 254)
-                        || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
-                        || (bytes[0] == 192 && bytes[1] == 168))
-                    {
-                        throw new ArgumentException("Private or link-local IP is not permitted.");
-                    }
-                }
-            }
+            var dataSource = builder.DataSource;
+            if (dataSource.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase))
+                dataSource = dataSource[4..];
+            return dataSource.Split(',')[0].Split('\\')[0].Trim().Trim('[', ']');
         }
 
         private static ComplianceJobResponse MapToResponse(ComplianceJob job)

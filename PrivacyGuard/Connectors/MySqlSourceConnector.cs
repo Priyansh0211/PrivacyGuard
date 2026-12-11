@@ -1,0 +1,145 @@
+using MySqlConnector;
+using PrivacyGuard.Models;
+
+namespace PrivacyGuard.Connectors
+{
+    /// <summary>MySQL and MariaDB. In MySQL a "schema" is the database itself.</summary>
+    public sealed class MySqlSourceConnector : ISourceConnector
+    {
+        public DataSourceDbType DbType => DataSourceDbType.MySql;
+
+        public int DefaultPort => 3306;
+
+        public string BuildConnectionString(ConnectionDetails d)
+        {
+            var builder = new MySqlConnectionStringBuilder
+            {
+                Server = d.Host,
+                Port = (uint)d.Port,
+                Database = d.DatabaseName,
+                UserID = d.Username,
+                Password = d.Password,
+                // Required = encrypted but certificate not checked; VerifyFull = encrypted + CA + host name checked.
+                SslMode = d.TrustServerCertificate ? MySqlSslMode.Required : MySqlSslMode.VerifyFull,
+                AllowLoadLocalInfile = false,
+                AllowUserVariables = false,
+                PersistSecurityInfo = false,
+                ConnectionTimeout = 15,
+                DefaultCommandTimeout = 60,
+                ApplicationName = "Kavach"
+            };
+            return builder.ConnectionString;
+        }
+
+        public ConnectionDetails Parse(string connectionString)
+        {
+            var b = new MySqlConnectionStringBuilder(connectionString);
+            var host = (b.Server ?? string.Empty).Split(',')[0].Trim();
+            return new ConnectionDetails(
+                host,
+                b.Port == 0 ? DefaultPort : (int)b.Port,
+                b.Database ?? string.Empty,
+                b.UserID ?? string.Empty,
+                b.Password ?? string.Empty,
+                b.SslMode == MySqlSslMode.Required);
+        }
+
+        public void Validate(string connectionString)
+        {
+            MySqlConnectionStringBuilder b;
+            try
+            {
+                b = new MySqlConnectionStringBuilder(connectionString);
+            }
+            catch (Exception)
+            {
+                throw new ArgumentException("Connection string is not a valid MySQL connection string.");
+            }
+
+            if (string.IsNullOrWhiteSpace(b.Server) || string.IsNullOrWhiteSpace(b.Database))
+                throw new ArgumentException("Server and database name are required.");
+            if (string.IsNullOrWhiteSpace(b.UserID))
+                throw new ArgumentException("Username is required.");
+            if (b.SslMode is not (MySqlSslMode.Required or MySqlSslMode.VerifyCA or MySqlSslMode.VerifyFull))
+                throw new ArgumentException("TLS is required (SslMode=Required or stronger).");
+            if (b.AllowLoadLocalInfile)
+                throw new ArgumentException("AllowLoadLocalInfile is not allowed.");
+        }
+
+        public async Task<SourceTestResult> TestAsync(string connectionString, CancellationToken cancellationToken)
+        {
+            await using var conn = new MySqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+
+            // GRANTEE in information_schema looks like 'user'@'host'; CURRENT_USER() returns user@host.
+            const string sql = @"
+SELECT VERSION(),
+  (EXISTS (SELECT 1 FROM information_schema.USER_PRIVILEGES
+            WHERE GRANTEE = CONCAT('''', SUBSTRING_INDEX(CURRENT_USER(), '@', 1), '''@''', SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''')
+              AND PRIVILEGE_TYPE IN ('INSERT','UPDATE','DELETE'))
+   OR EXISTS (SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES
+            WHERE GRANTEE = CONCAT('''', SUBSTRING_INDEX(CURRENT_USER(), '@', 1), '''@''', SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''')
+              AND TABLE_SCHEMA = DATABASE()
+              AND PRIVILEGE_TYPE IN ('INSERT','UPDATE','DELETE'))
+   OR EXISTS (SELECT 1 FROM information_schema.TABLE_PRIVILEGES
+            WHERE GRANTEE = CONCAT('''', SUBSTRING_INDEX(CURRENT_USER(), '@', 1), '''@''', SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''')
+              AND TABLE_SCHEMA = DATABASE()
+              AND PRIVILEGE_TYPE IN ('INSERT','UPDATE','DELETE'))) AS can_write;";
+
+            await using var cmd = new MySqlCommand(sql, conn) { CommandTimeout = 15 };
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            await reader.ReadAsync(cancellationToken);
+
+            var version = "MySQL " + ConnectorText.Str(reader.GetValue(0));
+            bool? canWrite = reader.IsDBNull(1) ? null : Convert.ToInt64(reader.GetValue(1)) == 1;
+            return new SourceTestResult(ConnectorText.ShortVersion(version), canWrite);
+        }
+
+        public async Task<List<SourceColumn>> GetColumnsAsync(
+            string connectionString, string? schemaFilter, string? tableFilter, CancellationToken cancellationToken)
+        {
+            await using var conn = new MySqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+
+            // Only the database named in the connection is scanned.
+            const string sql = @"
+SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, DATA_TYPE, IS_NULLABLE
+FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = DATABASE()
+  AND (@schemaFilter IS NULL OR TABLE_SCHEMA = @schemaFilter)
+  AND (@tableFilter IS NULL OR TABLE_NAME LIKE CONCAT('%', @tableFilter, '%'))
+ORDER BY TABLE_NAME, ORDINAL_POSITION;";
+
+            await using var cmd = new MySqlCommand(sql, conn) { CommandTimeout = 60 };
+            cmd.Parameters.AddWithValue("@schemaFilter", (object?)ConnectorText.NullIfBlank(schemaFilter) ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@tableFilter", (object?)ConnectorText.NullIfBlank(tableFilter) ?? DBNull.Value);
+
+            var results = new List<SourceColumn>();
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                results.Add(new SourceColumn(
+                    ConnectorText.Str(reader.GetValue(0)),
+                    ConnectorText.Str(reader.GetValue(1)),
+                    ConnectorText.Str(reader.GetValue(2)),
+                    ConnectorText.Str(reader.GetValue(3)),
+                    string.Equals(ConnectorText.Str(reader.GetValue(4)), "YES", StringComparison.OrdinalIgnoreCase)));
+            }
+            return results;
+        }
+
+        public string DescribeFailure(Exception exception) => exception switch
+        {
+            MySqlException { ErrorCode: MySqlErrorCode.AccessDenied } => "Login failed. Check the username and password.",
+            MySqlException { ErrorCode: MySqlErrorCode.UnknownDatabase } => "The database name was not found.",
+            MySqlException { ErrorCode: MySqlErrorCode.DatabaseAccessDenied } => "This login cannot open the database.",
+            MySqlException { ErrorCode: MySqlErrorCode.UnableToConnectToHost } =>
+                "Kavach could not reach the server. Check host, port and that Kavach's IP is allowed in the firewall.",
+            MySqlException e when e.Message.Contains("SSL", StringComparison.OrdinalIgnoreCase)
+                               || e.Message.Contains("certificate", StringComparison.OrdinalIgnoreCase) =>
+                "TLS failed. Enable TLS on the server, or tick 'Trust server certificate' for a self-signed certificate.",
+            OperationCanceledException or TimeoutException => "The server did not answer in time. Check host, port and firewall.",
+            _ => "Unable to connect. Verify host, port, TLS and credentials."
+        };
+    }
+}
