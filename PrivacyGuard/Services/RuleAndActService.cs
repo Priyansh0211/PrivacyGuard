@@ -22,23 +22,7 @@ namespace PrivacyGuard.Services
         {
             var rules = await _repository.GetAllByOrganizationIdAsync(orgId);
 
-            // Demo Hack: Return dummy data if DB is empty to prevent UI console errors
-            if (!rules.Any())
-            {
-                return new List<RuleResponseDto> {
-                    new RuleResponseDto {
-                        Id = Guid.NewGuid(),
-                        OrganizationId = orgId,
-                        Title = "DPDP Act 2023 Guidelines",
-                        Description = "Official Government DPDP framework.",
-                        Category = "DPDP_Act",
-                        DocumentUrl = "https://www.meity.gov.in/writereaddata/files/Digital%20Personal%20Data%20Protection%20Act%202023.pdf",
-                        CreatedAt = DateTime.UtcNow,
-                        UpdatedAt = DateTime.UtcNow,
-                        IsActive = true
-                    }
-                };
-            }
+            
 
             return rules.Select(r => new RuleResponseDto
             {

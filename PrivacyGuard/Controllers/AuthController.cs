@@ -1,9 +1,11 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Org.BouncyCastle.Bcpg;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Interfaces;
 using PrivacyGuard.Interfaces.Services;
 using System.Security.Claims;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace PrivacyGuard.Controllers
 {
@@ -22,61 +24,55 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("register-tenant")]
+        [EnableRateLimiting("AuthBruteForcePolicy")]
         public async Task<IActionResult> Register([FromBody] RegisterTenantDto request)
         {
-            var result = await _tenantService.RegisterTenantAsync(request);
+            var result = await _tenantService.InitiateTenantRegistrationOtpAsync(request);
 
             if (result.IsSuccess)
             {
                 return Ok(new
                 {
-                    Message = "Tenant Registration Successful!",
-                    OrganizationId = result.OrganizationId,
-                    AdminId = result.AdminId
+                    otpRequired = true,
+                    message = result.Message
                 });
             }
 
-            return BadRequest(new { Error = result.ErrorMessage });
+            return BadRequest(new { Error = result.Message });
         }
 
-        [HttpPost("login")]
-        public async Task<IActionResult> Login([FromBody] LoginDto request)
+        [HttpPost("verify-registration-otp")]
+        [EnableRateLimiting("AuthBruteForcePolicy")]
+        public async Task<IActionResult> VerifyRegistrationOtp([FromBody] VerifyOtpDto request)
         {
-            var result = await _tenantService.InitiateLoginOtpAsync(request);
+            var result = await _tenantService.VerifyTenantRegistrationOtpAsync(request);
+
             if (!result.IsSuccess)
-                return Unauthorized(new { message = result.Message });
-
-            return Ok(new { otpRequired = true, message = result.Message });
-        }
-
-        [HttpPost("verify-otp")]
-        public async Task<IActionResult> VerifyOtp([FromBody] VerifyOtpDto request)
-        {
-            var loginIp = GetClientIpAddress();
-            var result = await _tenantService.VerifyOtpAndLoginAsync(request, loginIp);
-
-            if (!result.IsSuccess || string.IsNullOrWhiteSpace(result.Token))
                 return Unauthorized(new { message = result.ErrorMessage });
-
-            var isHttps = Request.IsHttps ||
-                          string.Equals(Request.Headers["X-Forwarded-Proto"], "https", StringComparison.OrdinalIgnoreCase);
-
-            var cookieOptions = new CookieOptions
-            {
-                HttpOnly = true,
-                Secure = isHttps,
-                SameSite = isHttps ? SameSiteMode.None : SameSiteMode.Lax,
-                Expires = DateTimeOffset.UtcNow.AddDays(7),
-                IsEssential = true,
-                Path = "/"
-            };
-
-            Response.Cookies.Append(AuthCookieName, result.Token, cookieOptions);
 
             return Ok(new
             {
                 success = true,
-                message = "OTP verified and session cookie set."
+                message = "Registration OTP verified and tenant created.",
+                organizationId = result.OrganizationId,
+                adminId = result.AdminId
+            });
+        }
+
+        [HttpPost("login")]
+        [EnableRateLimiting("AuthBruteForcePolicy")]
+        public async Task<IActionResult> Login([FromBody] LoginDto request)
+        {
+            var result = await _tenantService.LoginAsync(request, GetClientIpAddress());
+            if (!result.IsSuccess)
+                return Unauthorized(new { message = result.ErrorMessage });
+
+            SetAuthCookie(result.Token);
+
+            return Ok(new
+            {
+                success = true,
+                message = "Login successful."
             });
         }
 
@@ -179,7 +175,26 @@ namespace PrivacyGuard.Controllers
             return remoteIpAddress?.ToString();
         }
 
+        private void SetAuthCookie(string token)
+        {
+            var isHttps = Request.IsHttps ||
+                          string.Equals(Request.Headers["X-Forwarded-Proto"], "https", StringComparison.OrdinalIgnoreCase);
+
+            var cookieOptions = new CookieOptions
+            {
+                HttpOnly = true,
+                Secure = isHttps,
+                SameSite = isHttps ? SameSiteMode.None : SameSiteMode.Lax,
+                Expires = DateTimeOffset.UtcNow.AddDays(7),
+                IsEssential = true,
+                Path = "/"
+            };
+
+            Response.Cookies.Append(AuthCookieName, token, cookieOptions);
+        }
+
         [HttpPost("forgot-password")]
+        [EnableRateLimiting("AuthBruteForcePolicy")]
         public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordDto request)
         {
             var result = await _tenantService.SendForgotPasswordOtpAsync(request);
@@ -190,6 +205,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("reset-password")]
+        [EnableRateLimiting("AuthBruteForcePolicy")]
         public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordDto request)
         {
             var result = await _tenantService.ResetPasswordAsync(request, GetClientIpAddress());

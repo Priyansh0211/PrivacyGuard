@@ -13,6 +13,7 @@ using PrivacyGuard.Services;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -198,6 +199,7 @@ builder.Services.AddScoped<IComplianceJobRepository, ComplianceJobRepository>();
 builder.Services.AddScoped<IComplianceJobService, ComplianceJobService>();
 
 builder.Services.AddHostedService<ComplianceJobWorker>();
+builder.Services.AddHostedService<ReportCleanupBackgroundService>();
 
 // 5. Configure CORS
 var allowedOrigins = builder.Configuration
@@ -212,6 +214,36 @@ builder.Services.AddCors(options =>
               .AllowAnyHeader()
               .AllowAnyMethod()
               .AllowCredentials();
+    });
+});
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        context.HttpContext.Response.ContentType = "application/json";
+        await context.HttpContext.Response.WriteAsJsonAsync(new
+        {
+            message = "Too many authentication attempts. Please try again after 1 minute."
+        }, cancellationToken);
+    };
+
+    // Auth endpoints (login, verify-otp, forgot-password, reset-password) ke liye strict policy
+    options.AddPolicy("AuthBruteForcePolicy", httpContext =>
+    {
+        var ipAddress = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: ipAddress,
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,                      // 1 minute mein max 10 attempts
+                Window = TimeSpan.FromMinutes(1),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0                        // Extra requests queue nahi hongi, seedha 429
+            });
     });
 });
 
@@ -245,15 +277,17 @@ app.UseExceptionHandler(errorApp =>
         await context.Response.WriteAsync(JsonSerializer.Serialize(response));
     });
 });
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
 
-// 6. Configure HTTP Request Pipeline
-app.UseSwagger();
-app.UseSwaggerUI();
-
+app.UseMiddleware<PrivacyGuard.Middleware.GlobalExceptionMiddleware>();
 app.UseHttpsRedirection();
 app.UseRouting();
 app.UseCors("KavachCors");
-
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 

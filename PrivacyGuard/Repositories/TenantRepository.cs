@@ -16,37 +16,85 @@ namespace PrivacyGuard.Repositories
             _context = context;
         }
 
-        public async Task<(Organization org, User admin)> CreateTenantWithAdminAsync(Organization org, User admin)
+        public async Task<(Organization org, User admin)> CreateTenantWithAdminAsync(Organization org, User admin, List<Role> roles)
         {
             await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
             try
             {
-                
                 _context.Organizations.Add(org);
 
-               
-                if (admin.UserRole != null)
+                var rolesToAdd = (roles != null && roles.Any())
+                    ? roles
+                    : (admin.UserRole != null ? new List<Role> { admin.UserRole } : new List<Role>());
+
+                if (rolesToAdd.Any())
                 {
-                    _context.Roles.Add(admin.UserRole);
-
-                   
-                    var allPermissions = await _context.Permissions.ToListAsync();
-
-                   
-                    var rolePermissions = allPermissions.Select(p => new RolePermission
+                    foreach (var role in rolesToAdd)
                     {
-                        Id = Guid.NewGuid(),
-                        RoleId = admin.UserRole.Id,
-                        PermissionId = p.Id
-                    }).ToList();
+                        role.OrganizationId = org.OrganizationId;
+                    }
 
-                    _context.RolePermissions.AddRange(rolePermissions);
+                    _context.Roles.AddRange(rolesToAdd);
+
+                    var allPermissions = await _context.Permissions.ToListAsync();
+                    var rolePermissions = new List<RolePermission>();
+
+                    // DPO aur Staff ke liye default permission sets
+                    var dpoPermissionPrefixes = new[]
+                    {
+                "DPIA.", "Breach.", "Retention.", "Audit.", "Compliance.",
+                "Notices.View", "Consent.View", "Grievance.View", "PrivacyRequest.View", "Reports."
+            };
+
+                    var staffPermissionNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "Notices.View", "Notices.Create", "Notices.Update",
+                "Consent.View",
+                "Grievance.View", "Grievance.Manage",
+                "PrivacyRequest.View", "PrivacyRequest.Manage",
+                "DataPrincipal.View", "DataPrincipal.Create",
+                "Reports.View"
+            };
+
+                    foreach (var role in rolesToAdd)
+                    {
+                        IEnumerable<Permission> matchedPermissions;
+
+                        if (string.Equals(role.Name, "SuperAdmin", StringComparison.OrdinalIgnoreCase))
+                        {
+                            matchedPermissions = allPermissions;
+                        }
+                        else if (string.Equals(role.Name, "DPO", StringComparison.OrdinalIgnoreCase))
+                        {
+                            matchedPermissions = allPermissions.Where(p =>
+                                dpoPermissionPrefixes.Any(prefix =>
+                                    p.SystemName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)));
+                        }
+                        else
+                        {
+                            // Staff / default operational role
+                            matchedPermissions = allPermissions.Where(p =>
+                                staffPermissionNames.Contains(p.SystemName));
+                        }
+
+                        rolePermissions.AddRange(matchedPermissions.Select(p => new RolePermission
+                        {
+                            Id = Guid.NewGuid(),
+                            RoleId = role.Id,
+                            PermissionId = p.Id
+                        }));
+                    }
+
+                    if (rolePermissions.Any())
+                    {
+                        _context.RolePermissions.AddRange(rolePermissions);
+                    }
                 }
 
                 admin.OrganizationId = org.OrganizationId;
+                admin.UserRole = null; // Duplicate tracking se bachne ke liye RoleId already set hai
                 _context.Users.Add(admin);
 
-                
                 await _context.SaveChangesAsync();
                 await transaction.CommitAsync();
 
@@ -59,7 +107,7 @@ namespace PrivacyGuard.Repositories
             }
         }
 
-      
+
 
         public async Task<User?> GetUserByEmailAsync(string email)
         {
@@ -103,11 +151,14 @@ namespace PrivacyGuard.Repositories
                 .Select(rp => rp.Permission!.SystemName)
                 .ToListAsync();
         }
-        
+
         public async Task<List<RoleDropdownDto>> GetRolesForDropdownAsync(Guid organizationId)
         {
             return await _context.Roles
-                .Where(r => r.OrganizationId == organizationId)
+                .Where(r => r.OrganizationId == organizationId
+                            && r.Name != "SuperAdmin"
+                            && r.Name != "DataPrincipal")
+                .OrderBy(r => r.Name)
                 .Select(r => new RoleDropdownDto
                 {
                     Id = r.Id,
