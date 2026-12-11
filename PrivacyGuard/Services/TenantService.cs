@@ -61,14 +61,35 @@ namespace PrivacyGuard.Services
             };
 
             // 🚨 Nayi company ban rahi hai, toh Default SuperAdmin Role set karo
-            var dpoRole = new Role
+            var superAdminRole = new Role
             {
                 Id = Guid.NewGuid(),
                 OrganizationId = orgId,
                 Name = "SuperAdmin",
-                Description = "(Full Access)",
+                Description = "Full organization access and administration",
                 CreatedAt = currentTime
             };
+
+            var dpoRole = new Role
+            {
+                Id = Guid.NewGuid(),
+                OrganizationId = orgId,
+                Name = "DPO",
+                Description = "Data Protection Officer (DPIA, Breach, Retention, Audit & Consent governance)",
+                CreatedAt = currentTime
+            };
+
+            var staffRole = new Role
+            {
+                Id = Guid.NewGuid(),
+                OrganizationId = orgId,
+                Name = "Staff",
+                Description = "Operational staff for day-to-day privacy requests, notices, and grievances",
+                CreatedAt = currentTime
+            };
+
+
+            var defaultRole = new List<Role> { superAdminRole, dpoRole, staffRole };
 
             var newAdmin = new User
             {
@@ -79,8 +100,8 @@ namespace PrivacyGuard.Services
                 PhoneNumber = request.AdminPhoneNumber,
                 PasswordHash = PasswordHelper.Hash(request.AdminPassword),
 
-                RoleId = dpoRole.Id,
-                UserRole = dpoRole,
+                RoleId = superAdminRole.Id,
+                UserRole = superAdminRole,
 
                 IsActive = true,
                 CreatedAt = currentTime,
@@ -91,7 +112,7 @@ namespace PrivacyGuard.Services
 
             try
             {
-                var result = await _tenantRepository.CreateTenantWithAdminAsync(newOrg, newAdmin);
+                var result = await _tenantRepository.CreateTenantWithAdminAsync(newOrg, newAdmin , defaultRole);
                 return (true, result.org.OrganizationId, result.admin.UserId, string.Empty);
             }
             catch (Exception ex)
@@ -100,189 +121,75 @@ namespace PrivacyGuard.Services
             }
         }
 
-        // STEP 1: Password / Org / User validate karke 6-digit OTP email par bhejna
-        public async Task<(bool IsSuccess, string Message)> InitiateLoginOtpAsync(LoginDto request)
+        public async Task<(bool IsSuccess, string Message)> InitiateTenantRegistrationOtpAsync(RegisterTenantDto request)
         {
-            var normalizedEmail = request.Email.Trim();
+            request.AdminEmail = request.AdminEmail.Trim();
+            var existingTenant = await _tenantRepository.getCheck(request.AdminEmail, request.OrganizationName);
+            if (existingTenant != null)
+                return (false, "Email and Organization Name already exists.");
 
-            if (IsAccountLockedOut(normalizedEmail, out int mins))
-                return (false, $"Account temporarily locked due to multiple failed attempts. Try again in {mins} minute(s).");
+            var normalizedEmail = request.AdminEmail;
+            var otp = RandomNumberGenerator.GetInt32(100000, 1_000_000).ToString();
+            var otpCacheKey = GetRegistrationOtpCacheKey(normalizedEmail);
+            var registrationCacheKey = GetPendingRegistrationCacheKey(normalizedEmail);
+            var cacheDuration = TimeSpan.FromMinutes(5);
 
-            var validation = await ValidateCredentialsAsync(normalizedEmail, request.Password);
+            _cache.Set(otpCacheKey, otp, cacheDuration);
+            _cache.Set(registrationCacheKey, request, cacheDuration);
 
-            if (!validation.IsValid)
+            try
             {
-                // Sirf invalid credentials par attempt count ghatao (disabled account par nahi)
-                if (validation.ErrorMessage == "Invalid email or password")
-                {
-                    var (isLockedNow, remaining) = RecordFailedAttempt(normalizedEmail);
-                    if (isLockedNow)
-                        return (false, $"Too many failed attempts. Your account is locked for {(int)LockoutDuration.TotalMinutes} minutes.");
-
-                    return (false, $"Invalid email or password. {remaining} attempt(s) remaining before account lockout.");
-                }
-
-                return (false, validation.ErrorMessage);
+                await _emailService.SendRegistrationOtpEmailAsync(normalizedEmail, otp);
+            }
+            catch
+            {
+                _cache.Remove(otpCacheKey);
+                _cache.Remove(registrationCacheKey);
+                return (false, "Unable to send the registration OTP. Please try again later.");
             }
 
-            var otp = RandomNumberGenerator.GetInt32(100000, 999999).ToString();
-            var cacheKey = GetOtpCacheKey(normalizedEmail);
-
-            _cache.Set(cacheKey, otp, TimeSpan.FromMinutes(5));
-            await _emailService.SendOtpEmailAsync(normalizedEmail, otp);
-
-            return (true, "OTP sent to your email address. Valid for 5 minutes.");
+            return (true, "Registration OTP sent to your email address. Valid for 5 minutes.");
         }
 
-
-        // STEP 2: OTP verify karke rehash upgrade, JWT token aur audit log generate karna
-        public async Task<(bool IsSuccess, string Token, string ErrorMessage)> VerifyOtpAndLoginAsync(VerifyOtpDto request, string? loginIp)
+        public async Task<(bool IsSuccess, Guid? OrganizationId, Guid? AdminId, string ErrorMessage)> VerifyTenantRegistrationOtpAsync(VerifyOtpDto request)
         {
             var normalizedEmail = request.Email.Trim();
+            var registrationLockKey = $"registration:{normalizedEmail}";
 
-            if (IsAccountLockedOut(normalizedEmail, out int mins))
-                return (false, string.Empty, $"Account temporarily locked due to multiple failed attempts. Try again in {mins} minute(s).");
+            if (IsAccountLockedOut(registrationLockKey, out int mins))
+                return (false, null, null, $"Too many invalid OTP attempts. Try again in {mins} minute(s).");
 
-            var cacheKey = GetOtpCacheKey(normalizedEmail);
+            var otpCacheKey = GetRegistrationOtpCacheKey(normalizedEmail);
+            var registrationCacheKey = GetPendingRegistrationCacheKey(normalizedEmail);
 
-            if (!_cache.TryGetValue(cacheKey, out string? cachedOtp) || cachedOtp != request.Otp.Trim())
+            if (!_cache.TryGetValue(otpCacheKey, out string? cachedOtp) || cachedOtp != request.Otp.Trim())
             {
-                var (isLockedNow, remaining) = RecordFailedAttempt(normalizedEmail);
+                var (isLockedNow, remaining) = RecordFailedAttempt(registrationLockKey);
                 if (isLockedNow)
-                    return (false, string.Empty, $"Too many failed attempts. Your account is locked for {(int)LockoutDuration.TotalMinutes} minutes.");
+                    return (false, null, null, $"Too many invalid OTP attempts. Try again in {(int)LockoutDuration.TotalMinutes} minutes.");
 
-                return (false, string.Empty, $"Invalid or expired OTP. {remaining} attempt(s) remaining before account lockout.");
+                return (false, null, null, $"Invalid or expired OTP. {remaining} attempt(s) remaining.");
             }
 
-            _cache.Remove(cacheKey);
-            ClearFailedAttempts(normalizedEmail);
+            if (!_cache.TryGetValue(registrationCacheKey, out RegisterTenantDto? pendingRegistration) || pendingRegistration == null)
+                return (false, null, null, "Registration request expired. Please register again.");
 
-            var user = await _tenantRepository.GetUserByEmailAsync(normalizedEmail);
+            _cache.Remove(otpCacheKey);
+            _cache.Remove(registrationCacheKey);
+            ClearFailedAttempts(registrationLockKey);
 
-            Guid organizationId;
-            string name;
-            string email;
-            string roleName;
-            string userType;
-            string orgName;
-            User? internalUser = null;
-            DataPrincipal? dataPrincipal = null;
-
-            var isLegacyDataPrincipalUser =
-                user?.UserRole?.Name.Equals("DataPrincipal", StringComparison.OrdinalIgnoreCase) == true;
-
-            if (user != null && !isLegacyDataPrincipalUser)
-            {
-                if (!user.IsActive)
-                    return (false, string.Empty, "Account is disabled");
-
-                if (user.Organization == null)
-                    return (false, string.Empty, "Organization not found for this account");
-
-                internalUser = user;
-                organizationId = user.OrganizationId;
-                email = user.Email;
-                roleName = user.UserRole?.Name ?? "NoRoleAssigned";
-                userType = "InternalUser";
-                name = user.FullName;
-                orgName = user.Organization.Name;
-            }
-            else
-            {
-                dataPrincipal = await _tenantRepository.GetDataPrincipalByEmailAsync(normalizedEmail);
-                if (dataPrincipal == null)
-                    return (false, string.Empty, "Invalid email or password");
-
-                if (dataPrincipal.Organization == null)
-                    return (false, string.Empty, "Organization not found for this account");
-
-                organizationId = dataPrincipal.OrganizationId;
-                email = dataPrincipal.Email!;
-                roleName = dataPrincipal.Role?.Name ?? "DataPrincipal";
-                userType = "DataPrincipal";
-                name = dataPrincipal.FullName;
-                orgName = dataPrincipal.Organization.Name;
-            }
-
-            if (!await _tenantRepository.IsOrganizationActiveAsync(organizationId))
-                return (false, string.Empty, "Organization account is disabled");
-
-            var identityId = internalUser?.UserId ?? dataPrincipal!.DataPrincipalId;
-            var claims = new List<Claim>
-            {
-                new Claim(ClaimTypes.NameIdentifier, identityId.ToString()),
-                new Claim(ClaimTypes.Email, email),
-                new Claim(ClaimTypes.Role, roleName),
-                new Claim("UserType", userType),
-                new Claim("OrganizationId", organizationId.ToString()),
-                new Claim(ClaimTypes.Name,name),
-                new Claim("OrgName", orgName)
-            };
-
-            // Teammate ka feature: Permissions add karna
-            var permissionsRoleId = internalUser?.RoleId ?? dataPrincipal?.RoleId;
-            var userPermissions = await _tenantRepository.GetPermissionsByRoleIdAsync(permissionsRoleId);
-            if (userPermissions != null && userPermissions.Any())
-            {
-                foreach (var systemName in userPermissions)
-                {
-                    claims.Add(new Claim("Permission", systemName));
-                }
-            }
-
-            // Teammate ka feature: OrgUnitId check
-            if (internalUser?.OrgUnitId.HasValue == true && internalUser.OrgUnitId.Value != Guid.Empty)
-            {
-                claims.Add(new Claim("OrgUnitId", internalUser.OrgUnitId.Value.ToString()));
-            }
-
-            var securityKey = _configuration["JwtSettings:SecurityKey"];
-            if (string.IsNullOrEmpty(securityKey))
-                return (false, string.Empty, "Server Configuration Error: JWT Key is missing.");
-
-            var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(securityKey));
-            var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-
-            //double expiryMinutes = 60;
-            double expiryDay = 7;
-            if (double.TryParse(_configuration["JwtSettings:ExpiryInDays"], out double parsedExpiry))
-            {
-                expiryDay = parsedExpiry;
-            }
-            var expiry = DateTime.UtcNow.AddDays(expiryDay);
-
-            var token = new JwtSecurityToken(
-                issuer: _configuration["JwtSettings:Issuer"],
-                audience: _configuration["JwtSettings:Audience"],
-                claims: claims,
-                expires: expiry,
-                signingCredentials: creds
-            );
-
-            var tokenString = new JwtSecurityTokenHandler().WriteToken(token);
-
-            if (internalUser != null)
-            {
-                internalUser.LastLoginDate = DateTime.UtcNow;
-                internalUser.LastLoginIP = loginIp;
-                await _tenantRepository.UpdateUserAsync(internalUser);
-            }
-
-            await _auditService.RecordAuthenticationEventAsync(
-                identityId,
-                organizationId,
-                email,
-                roleName,
-                loginIp,
-                "Login");
-
-            return (true, tokenString, string.Empty);
+            var result = await RegisterTenantAsync(pendingRegistration);
+            return result;
         }
 
         // Agar purana direct LoginAsync kahin aur call ho raha ho toh compatibility ke liye rakha gaya hai
         public async Task<(bool IsSuccess, string Token, string ErrorMessage)> LoginAsync(LoginDto request, string? loginIp)
         {
-            var user = await _tenantRepository.GetUserByEmailAsync(request.Email);
+            var normalizedEmail = request.Email.Trim();
+            if (IsAccountLockedOut(normalizedEmail, out int remainingMinutes))
+                return (false, string.Empty, $"Account temporarily locked due to multiple failed attempts. Try again in {remainingMinutes} minute(s).");
+
+            var user = await _tenantRepository.GetUserByEmailAsync(normalizedEmail);
 
             Guid organizationId;
             string email;
@@ -320,7 +227,7 @@ namespace PrivacyGuard.Services
             }
             else
             {
-                dataPrincipal = await _tenantRepository.GetDataPrincipalByEmailAsync(request.Email);
+                dataPrincipal = await _tenantRepository.GetDataPrincipalByEmailAsync(normalizedEmail);
 
                 bool dpPasswordOk = false;
                 bool dpNeedsRehash = false;
@@ -330,7 +237,13 @@ namespace PrivacyGuard.Services
                 }
 
                 if (dataPrincipal == null || !dpPasswordOk)
-                    return (false, string.Empty, "Invalid email or password");
+                {
+                    var (isLockedNow, remainingAttempts) = RecordFailedAttempt(normalizedEmail);
+                    if (isLockedNow)
+                        return (false, string.Empty, $"Too many failed attempts. Your account is locked for {(int)LockoutDuration.TotalMinutes} minutes.");
+
+                    return (false, string.Empty, $"Invalid email or password. {remainingAttempts} attempt(s) remaining before account lockout.");
+                }
 
                 if (dpNeedsRehash)
                 {
@@ -345,6 +258,8 @@ namespace PrivacyGuard.Services
                 name = dataPrincipal.FullName;
                 orgName = dataPrincipal.Organization.Name;
             }
+
+            ClearFailedAttempts(normalizedEmail);
 
             if (!await _tenantRepository.IsOrganizationActiveAsync(organizationId))
                 return (false, string.Empty, "Organization account is disabled");
@@ -478,10 +393,13 @@ namespace PrivacyGuard.Services
             return (true, string.Empty);
         }
 
-        private static string GetOtpCacheKey(string email) => $"OTP_{email.ToLowerInvariant()}";
+        private static string GetRegistrationOtpCacheKey(string email) => $"REGISTRATION_OTP_{email.ToLowerInvariant()}";
+
+        private static string GetPendingRegistrationCacheKey(string email) => $"PENDING_REGISTRATION_{email.ToLowerInvariant()}";
 
         public async Task<(bool IsSuccess, string Message)> SendForgotPasswordOtpAsync(ForgotPasswordDto request)
         {
+            const string genericMessage = "If an active account exists with this email address, a password reset OTP has been sent.";
             var normalizedEmail = request.Email.Trim();
 
             var user = await _tenantRepository.GetUserByEmailAsync(normalizedEmail);
@@ -489,25 +407,27 @@ namespace PrivacyGuard.Services
                 user?.UserRole?.Name.Equals("DataPrincipal", StringComparison.OrdinalIgnoreCase) == true;
 
             Guid? organizationId = null;
+            bool isAccountActive = false;
 
             if (user != null && !isLegacyDataPrincipalUser)
             {
-                if (!user.IsActive)
-                    return (false, "Account is disabled.");
-
+                isAccountActive = user.IsActive;
                 organizationId = user.OrganizationId;
             }
             else
             {
                 var dp = await _tenantRepository.GetDataPrincipalByEmailAsync(normalizedEmail);
-                if (dp == null)
-                    return (false, "No account found with this email address.");
-
-                organizationId = dp.OrganizationId;
+                if (dp != null)
+                {
+                    isAccountActive = true; 
+                    organizationId = dp.OrganizationId;
+                }
             }
 
-            if (!organizationId.HasValue || !await _tenantRepository.IsOrganizationActiveAsync(organizationId.Value))
-                return (false, "Organization account is disabled.");
+            if (!isAccountActive || !organizationId.HasValue || !await _tenantRepository.IsOrganizationActiveAsync(organizationId.Value))
+            {
+                return (true, genericMessage);
+            }
 
             var otp = RandomNumberGenerator.GetInt32(100000, 999999).ToString();
             var cacheKey = GetForgotOtpCacheKey(normalizedEmail);
@@ -515,8 +435,9 @@ namespace PrivacyGuard.Services
             _cache.Set(cacheKey, otp, TimeSpan.FromMinutes(10));
             await _emailService.SendPasswordResetOtpEmailAsync(normalizedEmail, otp);
 
-            return (true, "Password reset OTP sent to your email address. Valid for 10 minutes.");
+            return (true, genericMessage);
         }
+
 
         public async Task<(bool IsSuccess, string Message)> ResetPasswordAsync(ResetPasswordDto request, string? clientIp)
         {

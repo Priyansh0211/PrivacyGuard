@@ -16,16 +16,16 @@ namespace PrivacyGuard.Services
             _configuration = configuration;
         }
 
-        public async Task SendOtpEmailAsync(string toEmail, string otp)
+        public async Task SendRegistrationOtpEmailAsync(string toEmail, string otp)
         {
             await SendBrandedOtpEmailAsync(
                 toEmail: toEmail,
                 otp: otp,
-                subject: "Your Kavach Login OTP",
-                subtitle: "Login Verification Code",
-                introText: "Hello, use the One-Time Password (OTP) below to complete your sign-in:",
+                subject: "Verify Your Kavach Registration",
+                subtitle: "Registration Verification Code",
+                introText: "Hello, use the One-Time Password (OTP) below to verify your email and complete your organization registration:",
                 validityText: "5 minutes",
-                ignoreText: "If you did not request this login code, please ignore this email or contact your administrator immediately.");
+                ignoreText: "If you did not request this registration code, please ignore this email.");
         }
 
         public async Task SendPasswordResetOtpEmailAsync(string toEmail, string otp)

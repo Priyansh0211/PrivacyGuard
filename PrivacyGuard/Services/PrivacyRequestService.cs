@@ -28,17 +28,14 @@ namespace PrivacyGuard.Services
             if (!Guid.TryParse(requestDto.DataPrincipalId, out var parsedPrincipalId) || parsedPrincipalId == Guid.Empty)
                 throw new ArgumentException("Invalid DataPrincipalId format. Must be a valid GUID.");
 
-            if (string.IsNullOrWhiteSpace(requestDto.RequestType) ||!Enum.TryParse<PrivacyRequestType>(requestDto.RequestType.Trim(), true, out var parsedType) ||
-                !Enum.IsDefined(typeof(PrivacyRequestType), parsedType))
-            {
-                throw new ArgumentException("Invalid request type");
-            }
+            if (!TryParsePrivacyRequestType(requestDto.RequestType, out var parsedType))
+                throw new ArgumentException("Invalid request type. Allowed values: Access, Correction, Erasure (or Delete), Nomination.");
 
             var newRequest = new PrivacyRequest
             {
                 DataPrincipalId = parsedPrincipalId,
                 OrganizationId = organizationId,
-                ReferenceId = $"DSR-{DateTime.UtcNow.Year}-{Guid.NewGuid().ToString().Substring(0, 6).ToUpper()}",
+                ReferenceId = $"DSR-{DateTime.UtcNow.Year}-{System.Security.Cryptography.RandomNumberGenerator.GetInt32(100000, 1000000)}",
                 RequestType = parsedType,
                 RequestDetails = requestDto.RequestDetails,
                 Status = PrivacyRequestStatus.Submitted,
@@ -99,10 +96,12 @@ namespace PrivacyGuard.Services
             }
 
             PrivacyRequestType? typeEnum = null;
-            if (!string.IsNullOrEmpty(typeStr) && Enum.TryParse<PrivacyRequestType>(typeStr, true, out var parsedType))
+            if (!string.IsNullOrEmpty(typeStr) && TryParsePrivacyRequestType(typeStr, out var parsedType))
             {
                 typeEnum = parsedType;
             }
+
+
 
             var (requests, totalCount) = await _repository.GetFilteredRequestsAsync(
                 organizationId, search, statusEnum, typeEnum, overdueOnly, page, pageSize);
@@ -162,5 +161,26 @@ namespace PrivacyGuard.Services
                             (request.Status != PrivacyRequestStatus.Fulfilled && request.Status != PrivacyRequestStatus.Rejected && request.Status != PrivacyRequestStatus.Withdrawn)
             };
         }
+
+
+        private static bool TryParsePrivacyRequestType(string? rawType, out PrivacyRequestType parsedType)
+        {
+            parsedType = default;
+            if (string.IsNullOrWhiteSpace(rawType))
+                return false;
+
+            var normalized = rawType.Trim();
+
+            if (normalized.Equals("Delete", StringComparison.OrdinalIgnoreCase) ||
+                normalized.Equals("Deletion", StringComparison.OrdinalIgnoreCase))
+            {
+                parsedType = PrivacyRequestType.Erasure;
+                return true;
+            }
+
+            return Enum.TryParse<PrivacyRequestType>(normalized, ignoreCase: true, out parsedType) &&
+                   Enum.IsDefined(typeof(PrivacyRequestType), parsedType);
+        }
+
     }
 }

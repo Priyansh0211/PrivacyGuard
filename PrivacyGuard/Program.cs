@@ -199,6 +199,7 @@ builder.Services.AddScoped<IComplianceJobRepository, ComplianceJobRepository>();
 builder.Services.AddScoped<IComplianceJobService, ComplianceJobService>();
 
 builder.Services.AddHostedService<ComplianceJobWorker>();
+builder.Services.AddHostedService<ReportCleanupBackgroundService>();
 
 // 5. Configure CORS
 var allowedOrigins = builder.Configuration
@@ -282,6 +283,7 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+app.UseMiddleware<PrivacyGuard.Middleware.GlobalExceptionMiddleware>();
 app.UseHttpsRedirection();
 app.UseRouting();
 app.UseCors("KavachCors");
