@@ -194,6 +194,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("forgot-password")]
+        [EnableRateLimiting("AuthBruteForcePolicy")]
         public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordDto request)
         {
             var result = await _tenantService.SendForgotPasswordOtpAsync(request);
@@ -204,6 +205,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("reset-password")]
+        [EnableRateLimiting("AuthBruteForcePolicy")]
         public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordDto request)
         {
             var result = await _tenantService.ResetPasswordAsync(request, GetClientIpAddress());
