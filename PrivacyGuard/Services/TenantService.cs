@@ -265,6 +265,9 @@ namespace PrivacyGuard.Services
                 return (false, string.Empty, "Organization account is disabled");
 
             var identityId = internalUser?.UserId ?? dataPrincipal!.DataPrincipalId;
+
+            var issuedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+
             var claims = new List<Claim>
             {
                 new Claim(ClaimTypes.NameIdentifier, identityId.ToString()),
@@ -273,7 +276,8 @@ namespace PrivacyGuard.Services
                 new Claim("UserType", userType),
                 new Claim("OrganizationId", organizationId.ToString()),
                 new Claim(ClaimTypes.Name,name),
-                new Claim("OrgName", orgName)
+                new Claim("OrgName", orgName),
+                new Claim(JwtRegisteredClaimNames.Iat, issuedAtUnix, ClaimValueTypes.Integer64)
             };
 
 
@@ -444,10 +448,23 @@ namespace PrivacyGuard.Services
             var normalizedEmail = request.Email.Trim();
             var cacheKey = GetForgotOtpCacheKey(normalizedEmail);
 
-            if (!_cache.TryGetValue(cacheKey, out string? cachedOtp) || cachedOtp != request.Otp.Trim())
+            if (IsForgotOtpLockedOut(normalizedEmail, out int remainingMinutes))
+                return (false, $"Too many invalid OTP attempts. Try again in {remainingMinutes} minute(s).");
+
+            if (!_cache.TryGetValue(cacheKey, out string? cachedOtp))
                 return (false, "Invalid or expired OTP.");
 
+            if (!string.Equals(cachedOtp, request.Otp.Trim(), StringComparison.Ordinal))
+            {
+                var (isLockedNow, remainingAttempts) = RecordForgotOtpFailedAttempt(normalizedEmail);
+                if (isLockedNow)
+                    return (false, $"Too many invalid OTP attempts. Password reset is locked for {(int)LockoutDuration.TotalMinutes} minutes.");
+
+                return (false, $"Invalid or expired OTP. {remainingAttempts} attempt(s) remaining before lockout.");
+            }
+
             _cache.Remove(cacheKey);
+            ClearForgotOtpFailedAttempts(normalizedEmail);
 
             var user = await _tenantRepository.GetUserByEmailAsync(normalizedEmail);
             var isLegacyDataPrincipalUser =
@@ -500,6 +517,46 @@ namespace PrivacyGuard.Services
         }
 
         private static string GetForgotOtpCacheKey(string email) => $"FORGOT_OTP_{email.ToLowerInvariant()}";
+
+        private static string GetForgotOtpFailedAttemptsCacheKey(string email) => $"FORGOT_OTP_FAIL_{email.ToLowerInvariant()}";
+
+        private static string GetForgotOtpLockCacheKey(string email) => $"FORGOT_OTP_LOCK_{email.ToLowerInvariant()}";
+
+        private bool IsForgotOtpLockedOut(string normalizedEmail, out int remainingMinutes)
+        {
+            var lockKey = GetForgotOtpLockCacheKey(normalizedEmail);
+            if (_cache.TryGetValue(lockKey, out DateTime lockedUntilUtc) && lockedUntilUtc > DateTime.UtcNow)
+            {
+                remainingMinutes = Math.Max(1, (int)Math.Ceiling((lockedUntilUtc - DateTime.UtcNow).TotalMinutes));
+                return true;
+            }
+
+            remainingMinutes = 0;
+            return false;
+        }
+
+        private (bool IsLockedNow, int RemainingAttempts) RecordForgotOtpFailedAttempt(string normalizedEmail)
+        {
+            var failKey = GetForgotOtpFailedAttemptsCacheKey(normalizedEmail);
+            var lockKey = GetForgotOtpLockCacheKey(normalizedEmail);
+            int attempts = _cache.TryGetValue(failKey, out int current) ? current + 1 : 1;
+
+            if (attempts >= MaxFailedAttempts)
+            {
+                _cache.Set(lockKey, DateTime.UtcNow.Add(LockoutDuration), LockoutDuration);
+                _cache.Remove(failKey);
+                return (true, 0);
+            }
+
+            _cache.Set(failKey, attempts, LockoutDuration);
+            return (false, MaxFailedAttempts - attempts);
+        }
+
+        private void ClearForgotOtpFailedAttempts(string normalizedEmail)
+        {
+            _cache.Remove(GetForgotOtpFailedAttemptsCacheKey(normalizedEmail));
+            _cache.Remove(GetForgotOtpLockCacheKey(normalizedEmail));
+        }
 
 
         private bool IsAccountLockedOut(string normalizedEmail, out int remainingMinutes)

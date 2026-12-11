@@ -1,11 +1,14 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Org.BouncyCastle.Bcpg;
+using PrivacyGuard.Data;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Interfaces;
 using PrivacyGuard.Interfaces.Services;
 using System.Security.Claims;
-using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
+using System.IdentityModel.Tokens.Jwt;
 
 namespace PrivacyGuard.Controllers
 {
@@ -78,16 +81,46 @@ namespace PrivacyGuard.Controllers
 
         [HttpGet("me")]
         [Authorize]
-        public IActionResult GetCurrentSession()
+        public async Task<IActionResult> GetCurrentSession([FromServices] ApplicationDbContext dbContext)
         {
-            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             var email = User.FindFirstValue(ClaimTypes.Email);
             var role = User.FindFirstValue(ClaimTypes.Role);
             var userType = User.FindFirstValue("UserType");
-            var orgId = User.FindFirstValue("OrganizationId");
-            var orgUnitId = User.FindFirstValue("OrgUnitId");
-            var name = User.FindFirstValue(ClaimTypes.Name);
-            var org = User.FindFirstValue("OrgName");
+            var orgIdStr = User.FindFirstValue("OrganizationId");
+
+
+            
+            DateTime? issuedAt = null;
+            var iatClaim = User.FindFirstValue(JwtRegisteredClaimNames.Iat) ?? User.FindFirstValue("iat");
+            if (long.TryParse(iatClaim, out var iatSeconds))
+            {
+                issuedAt = DateTimeOffset.FromUnixTimeSeconds(iatSeconds).UtcDateTime;
+            }
+
+            DateTime? expiresAt = null;
+            var expClaim = User.FindFirstValue("exp");
+            if(long.TryParse(expClaim,out var expSeconds))
+            {
+                expiresAt = DateTimeOffset.FromUnixTimeSeconds(expSeconds).UtcDateTime;
+            }
+
+            Guid? liveOrgUnitId = null;
+            string? liveOrgUnitName = null;
+
+            if (Guid.TryParse(userIdStr, out var userId) &&
+                Guid.TryParse(orgIdStr, out var orgId) &&
+                string.Equals(userType, "InternalUser", StringComparison.OrdinalIgnoreCase))
+            {
+                var userUnit = await dbContext.Users
+                    .AsNoTracking()
+                    .Where(u => u.UserId == userId && u.OrganizationId == orgId && u.IsActive)
+                    .Select(u => new { u.OrgUnitId, OrgUnitName = u.OrgUnit != null ? u.OrgUnit.Name : null })
+                    .FirstOrDefaultAsync();
+
+                liveOrgUnitId = userUnit?.OrgUnitId;
+                liveOrgUnitName = userUnit?.OrgUnitName;
+            }
 
             var permissions = User.FindAll("Permission")
                 .Select(c => c.Value)
@@ -98,15 +131,15 @@ namespace PrivacyGuard.Controllers
             return Ok(new
             {
                 isAuthenticated = true,
-                userId,
+                userId = userIdStr,
                 email,
                 role,
                 userType,
-                organizationId = orgId,
-                orgUnitId,
-                permissions,
-                name,
-                org
+                organizationId = orgIdStr,
+                orgUnitId = liveOrgUnitId,
+                orgUnitName = liveOrgUnitName,
+                expiresAt,
+                permissions
             });
         }
 
@@ -194,6 +227,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("forgot-password")]
+        [EnableRateLimiting("AuthBruteForcePolicy")]
         public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordDto request)
         {
             var result = await _tenantService.SendForgotPasswordOtpAsync(request);
@@ -204,6 +238,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("reset-password")]
+        [EnableRateLimiting("AuthBruteForcePolicy")]
         public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordDto request)
         {
             var result = await _tenantService.ResetPasswordAsync(request, GetClientIpAddress());
