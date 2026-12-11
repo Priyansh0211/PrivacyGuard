@@ -60,8 +60,9 @@ namespace PrivacyGuard.Services
                 DataPrincipalId = request.DataPrincipalId,
                 Channel = request.Channel,
                 Language = request.Language,
-                ReferenceNumber = $"CNS-{DateTime.UtcNow.Year}-{new Random().Next(100000, 999999)}",
-                ReceiptId = $"RCP-{DateTime.UtcNow.Year}-{new Random().Next(100000, 999999)}",
+                // RecordConsentAsync:
+                ReferenceNumber = $"CNS-{DateTime.UtcNow.Year}-{RandomNumberGenerator.GetInt32(100000, 1000000)}-{Guid.NewGuid().ToString("N")[..4].ToUpperInvariant()}",
+                ReceiptId = $"RCP-{DateTime.UtcNow:yyyyMMdd}-{RandomNumberGenerator.GetInt32(100000, 1000000)}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}",
                 Version = 1,
                 CreatedAt = DateTime.UtcNow
             };
@@ -104,10 +105,14 @@ namespace PrivacyGuard.Services
             return (true, "Success", record.ReceiptId);
         }
 
-        public async Task<bool> WithdrawConsentAsync(Guid consentRecordId, Guid organizationId)
+        public async Task<bool> WithdrawConsentAsync(Guid consentRecordId, Guid organizationId, Guid? requiredDataPrincipalId = null)
         {
             var oldRecord = await _repository.GetByIdAsync(consentRecordId, organizationId);
             if (oldRecord == null) return false;
+
+            // USR-03..07: Customer kisi doosre customer ka consent withdraw nahi kar sakta
+            if (requiredDataPrincipalId.HasValue && oldRecord.DataPrincipalId != requiredDataPrincipalId.Value)
+                return false;
 
             var newRecord = new ConsentRecord
             {
@@ -117,7 +122,7 @@ namespace PrivacyGuard.Services
                 Channel = oldRecord.Channel,
                 Language = oldRecord.Language,
                 ReferenceNumber = oldRecord.ReferenceNumber,
-                ReceiptId = $"RCP-{DateTime.UtcNow.Year}-{new Random().Next(100000, 999999)}",
+                ReceiptId = $"RCP-{DateTime.UtcNow:yyyyMMdd}-{RandomNumberGenerator.GetInt32(100000, 1000000)}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}",
                 PreviousRecordId = oldRecord.ConsentRecordId,
                 Version = oldRecord.Version + 1,
                 OverallStatus = ConsentStatus.Withdrawn,

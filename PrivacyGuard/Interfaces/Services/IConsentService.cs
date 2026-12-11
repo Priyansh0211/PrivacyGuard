@@ -16,7 +16,7 @@ namespace PrivacyGuard.Interfaces.Services
 
         Task<(bool IsSuccess, string Message, string ReceiptId)> RecordConsentAsync(CreateConsentRequestDto request, Guid organizationId);
 
-        Task<bool> WithdrawConsentAsync(Guid consentRecordId, Guid organizationId);
+        Task<bool> WithdrawConsentAsync(Guid consentRecordId, Guid organizationId, Guid? requiredDataPrincipalId = null);
         Task<object?> GetLatestConsentAsync(Guid dataPrincipalId, Guid organizationId);
         Task<IEnumerable<object>> GetHistoryAsync(Guid dataPrincipalId, Guid organizationId);
 

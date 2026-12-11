@@ -1,10 +1,11 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.DTOs;
-using PrivacyGuard.Filters; 
+using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
-using PrivacyGuard.Models;
 using System;
+using System.Linq;
+using System.Security.Claims;
 using System.Threading.Tasks;
 
 namespace PrivacyGuard.Controllers
@@ -21,7 +22,27 @@ namespace PrivacyGuard.Controllers
             _consentService = consentService;
         }
 
-        // ================= GET APIs (View Permission) =================
+        private (bool isValid, Guid userId, Guid orgId, string userType) GetAuthContext()
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            var orgIdStr = User.FindFirstValue("OrganizationId");
+            var userType = User.FindFirstValue("UserType") ?? string.Empty;
+
+            if (Guid.TryParse(userIdStr, out var userId) && Guid.TryParse(orgIdStr, out var orgId))
+            {
+                return (true, userId, orgId, userType);
+            }
+
+            return (false, Guid.Empty, Guid.Empty, string.Empty);
+        }
+
+        private bool HasAnyPermission(params string[] requiredPermissions)
+        {
+            var userPermissions = User.FindAll("Permission").Select(c => c.Value);
+            return userPermissions.Any(p => requiredPermissions.Contains(p, StringComparer.OrdinalIgnoreCase));
+        }
+
+        // ================= GET APIs =================
 
         [HttpGet("records")]
         [HasPermission("Consent.View")]
@@ -33,11 +54,11 @@ namespace PrivacyGuard.Controllers
             [FromQuery] DateTime? fromDate,
             [FromQuery] DateTime? toDate)
         {
-            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (string.IsNullOrEmpty(orgIdClaim)) return Unauthorized();
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
 
             var records = await _consentService.GetFilteredRecordsAsync(
-                Guid.Parse(orgIdClaim), reference, status, purpose, channel, fromDate, toDate);
+                auth.orgId, reference, status, purpose, channel, fromDate, toDate);
 
             return Ok(records);
         }
@@ -46,47 +67,64 @@ namespace PrivacyGuard.Controllers
         [HasPermission("Consent.View")]
         public async Task<IActionResult> GetConsentRecordById(Guid id)
         {
-            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (string.IsNullOrEmpty(orgIdClaim)) return Unauthorized();
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
 
-            var consentRecord = await _consentService.GetConsentRecordByIdAsync(id, Guid.Parse(orgIdClaim));
+            var consentRecord = await _consentService.GetConsentRecordByIdAsync(id, auth.orgId);
             if (consentRecord == null) return NotFound("Consent record not found.");
 
             return Ok(consentRecord);
         }
 
+        // Line 58: Customer (Consent.ReadPublic) + Admin (Consent.View) dono allow
         [HttpGet("purposes")]
-        [HasPermission("Consent.View")]
         public async Task<IActionResult> GetPurposes()
         {
-            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (string.IsNullOrEmpty(orgIdClaim)) return Unauthorized();
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
 
-            var purposes = await _consentService.GetPurposesAsync(Guid.Parse(orgIdClaim));
+            if (!HasAnyPermission("Consent.View", "Consent.ReadPublic"))
+                return Forbid();
+
+            var purposes = await _consentService.GetPurposesAsync(auth.orgId);
             return Ok(purposes);
         }
 
+        // Line 69: Customer (Consent.ReadPublic + Ownership check) + Admin (Consent.View)
         [HttpGet("latest/{dataPrincipalId}")]
-        [HasPermission("Consent.View")]
         public async Task<IActionResult> GetLatestConsent(Guid dataPrincipalId)
         {
-            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (string.IsNullOrEmpty(orgIdClaim)) return Unauthorized();
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
 
-            var consent = await _consentService.GetLatestConsentAsync(dataPrincipalId, Guid.Parse(orgIdClaim));
+            if (!HasAnyPermission("Consent.View", "Consent.ReadPublic"))
+                return Forbid();
+
+            // USR-03..07: Customer sirf apna hi latest consent dekh sakta hai
+            if (auth.userType == "DataPrincipal" && dataPrincipalId != auth.userId)
+                return Forbid();
+
+            var consent = await _consentService.GetLatestConsentAsync(dataPrincipalId, auth.orgId);
             if (consent == null) return NotFound("No records found.");
 
             return Ok(consent);
         }
 
+        // Line 82: Customer (Consent.ReadPublic + Ownership check) + Admin (Consent.View)
         [HttpGet("history/{dataPrincipalId}")]
-        [HasPermission("Consent.View")]
         public async Task<IActionResult> GetHistory(Guid dataPrincipalId)
         {
-            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (string.IsNullOrEmpty(orgIdClaim)) return Unauthorized();
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
 
-            var history = await _consentService.GetHistoryAsync(dataPrincipalId, Guid.Parse(orgIdClaim));
+            if (!HasAnyPermission("Consent.View", "Consent.ReadPublic"))
+                return Forbid();
+
+            // USR-03..07: Customer sirf apni hi consent history dekh sakta hai
+            if (auth.userType == "DataPrincipal" && dataPrincipalId != auth.userId)
+                return Forbid();
+
+            var history = await _consentService.GetHistoryAsync(dataPrincipalId, auth.orgId);
             return Ok(history);
         }
 
@@ -94,10 +132,10 @@ namespace PrivacyGuard.Controllers
         [HasPermission("Consent.View")]
         public async Task<IActionResult> GetCategories()
         {
-            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (string.IsNullOrEmpty(orgIdClaim)) return Unauthorized();
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
 
-            var categories = await _consentService.GetCategoriesAsync(Guid.Parse(orgIdClaim));
+            var categories = await _consentService.GetCategoriesAsync(auth.orgId);
             return Ok(categories);
         }
 
@@ -105,10 +143,10 @@ namespace PrivacyGuard.Controllers
         [HasPermission("Consent.View")]
         public async Task<IActionResult> GetProcessors()
         {
-            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (string.IsNullOrEmpty(orgIdClaim)) return Unauthorized();
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
 
-            var processors = await _consentService.GetProcessorsAsync(Guid.Parse(orgIdClaim));
+            var processors = await _consentService.GetProcessorsAsync(auth.orgId);
             return Ok(processors);
         }
 
@@ -116,112 +154,128 @@ namespace PrivacyGuard.Controllers
         [HasPermission("Consent.View")]
         public async Task<IActionResult> GetPurposeHistory(Guid id)
         {
-            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (string.IsNullOrEmpty(orgIdClaim)) return Unauthorized();
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
 
-            var history = await _consentService.GetPurposeHistoryAsync(id, Guid.Parse(orgIdClaim));
+            var history = await _consentService.GetPurposeHistoryAsync(id, auth.orgId);
             return Ok(history);
         }
 
-        // ================= POST & PUT APIs (Manage Permission) =================
+        // ================= POST & PUT APIs =================
 
+        // Line 128: Customer (Consent.CreatePublic + Ownership check) + Admin (Consent.Manage)
         [HttpPost("record")]
-        [HasPermission("Consent.Manage")] // UPDATE: Post ke liye manage permission
         public async Task<IActionResult> RecordConsent([FromBody] CreateConsentRequestDto request)
         {
-            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (string.IsNullOrEmpty(orgIdClaim)) return Unauthorized();
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
 
-            var result = await _consentService.RecordConsentAsync(request, Guid.Parse(orgIdClaim));
+            if (!HasAnyPermission("Consent.Manage", "Consent.CreatePublic"))
+                return Forbid();
+
+            // USR-03..07: Customer sirf apne DataPrincipalId par hi consent de sakta hai
+            if (auth.userType == "DataPrincipal")
+            {
+                if (request.DataPrincipalId == Guid.Empty)
+                    request.DataPrincipalId = auth.userId;
+                else if (request.DataPrincipalId != auth.userId)
+                    return Forbid();
+            }
+
+            var result = await _consentService.RecordConsentAsync(request, auth.orgId);
             if (!result.IsSuccess) return BadRequest(new { Error = result.Message });
 
             return Ok(new { Message = result.Message, ReceiptId = result.ReceiptId });
         }
 
+        // Line 141: Customer (Consent.CreatePublic + Ownership check) + Admin (Consent.Manage)
         [HttpPost("withdraw/{consentRecordId}")]
-        [HasPermission("Consent.Manage")] // UPDATE
         public async Task<IActionResult> WithdrawConsent(Guid consentRecordId)
         {
-            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (string.IsNullOrEmpty(orgIdClaim)) return Unauthorized();
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
 
-            var success = await _consentService.WithdrawConsentAsync(consentRecordId, Guid.Parse(orgIdClaim));
+            if (!HasAnyPermission("Consent.Manage", "Consent.CreatePublic"))
+                return Forbid();
+
+            Guid? requiredOwnerId = auth.userType == "DataPrincipal" ? auth.userId : null;
+
+            var success = await _consentService.WithdrawConsentAsync(consentRecordId, auth.orgId, requiredOwnerId);
             if (!success) return NotFound("Consent record not found.");
 
             return Ok(new { Message = "Consent withdrawn successfully. New version generated." });
         }
 
         [HttpPost("add-purpose")]
-        [HasPermission("Consent.Manage")] // UPDATE
+        [HasPermission("Consent.Manage")]
         public async Task<IActionResult> AddPurpose([FromBody] CreatePurposeDto request)
         {
-            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (string.IsNullOrEmpty(orgIdClaim)) return Unauthorized();
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
 
-            var purpose = await _consentService.CreatePurposeAsync(request, Guid.Parse(orgIdClaim));
+            var purpose = await _consentService.CreatePurposeAsync(request, auth.orgId);
             return Ok(new { Message = "Complex Purpose added successfully", PurposeId = purpose.ConsentPurposeId });
         }
 
         [HttpPost("categories")]
-        [HasPermission("Consent.Manage")] // UPDATE
+        [HasPermission("Consent.Manage")]
         public async Task<IActionResult> AddCategory([FromBody] CreateDataCategoryDto request)
         {
-            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (string.IsNullOrEmpty(orgIdClaim)) return Unauthorized();
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
 
-            var category = await _consentService.AddCategoryAsync(request, Guid.Parse(orgIdClaim));
+            var category = await _consentService.AddCategoryAsync(request, auth.orgId);
             return Ok(new { Message = "Data Category added successfully", CategoryId = category.DataCategoryId });
         }
 
         [HttpPost("processors")]
-        [HasPermission("Consent.Manage")] // UPDATE
+        [HasPermission("Consent.Manage")]
         public async Task<IActionResult> AddProcessor([FromBody] CreateDataProcessorDto request)
         {
-            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (string.IsNullOrEmpty(orgIdClaim)) return Unauthorized();
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
 
-            var processor = await _consentService.AddProcessorAsync(request, Guid.Parse(orgIdClaim));
+            var processor = await _consentService.AddProcessorAsync(request, auth.orgId);
             return Ok(new { Message = "Data Processor added successfully", ProcessorId = processor.DataProcessorId });
         }
 
         [HttpPut("purposes/{id}")]
-        [HasPermission("Consent.Manage")] // UPDATE
+        [HasPermission("Consent.Manage")]
         public async Task<IActionResult> EditPurpose(Guid id, [FromBody] CreatePurposeDto request)
         {
-            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (string.IsNullOrEmpty(orgIdClaim)) return Unauthorized();
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
 
-            var updatedPurpose = await _consentService.EditPurposeAsync(id, request, Guid.Parse(orgIdClaim));
+            var updatedPurpose = await _consentService.EditPurposeAsync(id, request, auth.orgId);
             if (updatedPurpose == null) return NotFound("Purpose not found.");
 
             return Ok(new { Message = "Purpose updated successfully (new version created)", PurposeId = updatedPurpose.ConsentPurposeId });
         }
 
         [HttpPut("categories/{id}")]
-        [HasPermission("Consent.Manage")] // UPDATE
+        [HasPermission("Consent.Manage")]
         public async Task<IActionResult> EditCategory(Guid id, [FromBody] CreateDataCategoryDto request)
         {
-            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (string.IsNullOrEmpty(orgIdClaim)) return Unauthorized();
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
 
-            var category = await _consentService.EditCategoryAsync(id, request, Guid.Parse(orgIdClaim));
+            var category = await _consentService.EditCategoryAsync(id, request, auth.orgId);
             if (category == null) return NotFound("Category not found.");
 
             return Ok(category);
         }
 
         [HttpPut("processors/{id}")]
-        [HasPermission("Consent.Manage")] // UPDATE
+        [HasPermission("Consent.Manage")]
         public async Task<IActionResult> EditProcessor(Guid id, [FromBody] CreateDataProcessorDto request)
         {
-            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (string.IsNullOrEmpty(orgIdClaim)) return Unauthorized();
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
 
-            var processor = await _consentService.EditProcessorAsync(id, request, Guid.Parse(orgIdClaim));
+            var processor = await _consentService.EditProcessorAsync(id, request, auth.orgId);
             if (processor == null) return NotFound("Processor not found.");
 
             return Ok(processor);
         }
-    
     }
 }

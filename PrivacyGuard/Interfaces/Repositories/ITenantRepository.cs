@@ -5,7 +5,7 @@ namespace PrivacyGuard.Interfaces.Repositories
 {
     public interface ITenantRepository
     {
-        Task<(Organization org, User admin)> CreateTenantWithAdminAsync(Organization org, User admin);
+        Task<(Organization org, User admin)> CreateTenantWithAdminAsync(Organization org, User admin , List<Role> defaultRole);
         Task<User?> GetUserByEmailAsync(string email);
         Task<DataPrincipal?> GetDataPrincipalByEmailAsync(string email);
         Task UpdateUserAsync(User user);
