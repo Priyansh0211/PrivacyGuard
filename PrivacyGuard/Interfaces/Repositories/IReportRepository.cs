@@ -30,6 +30,9 @@ namespace PrivacyGuard.Interfaces.Repositories
         Task<IEnumerable<SecurityAuditReportExportDto>> GetSecurityAuditReportDataAsync(Guid organizationId);
         Task<IEnumerable<ComplianceGapReportExportDto>> GetComplianceGapReportDataAsync(Guid organizationId);
 
+        Task<List<GeneratedReport>> GetExpiredReportsAsync(DateTime utcNow);
+        Task DeleteExpiredReportsAsync(IEnumerable<GeneratedReport> reports);
+
 
     }
 

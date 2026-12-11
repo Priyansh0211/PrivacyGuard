@@ -326,8 +326,21 @@ namespace PrivacyGuard.Repositories
                     RecommendedAction = "Review audit logging configuration"
                 }
             };
+
         }
 
+        public async Task<List<GeneratedReport>> GetExpiredReportsAsync(DateTime utcNow)
+        {
+            return await _dbContext.GeneratedReports
+                .Where(r => r.ExpiresAt <= utcNow)
+                .ToListAsync();
+        }
+
+        public async Task DeleteExpiredReportsAsync(IEnumerable<GeneratedReport> reports)
+        {
+            _dbContext.GeneratedReports.RemoveRange(reports);
+            await _dbContext.SaveChangesAsync();
+        }
 
     }
 }

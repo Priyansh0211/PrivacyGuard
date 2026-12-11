@@ -44,6 +44,11 @@ namespace PrivacyGuard.Controllers
             var claims = GetUserClaims();
             if (!claims.isValid) return Unauthorized();
 
+            var userType = User.FindFirstValue("UserType");
+            if (userType is not ("InternalUser" or "DataPrincipal")) return Unauthorized();
+
+            bool isAdmin = userType == "InternalUser" && IsAdminUser();
+
             var result = await _grievanceService.GetGrievanceDetailsAsync(id, claims.userId ,claims.orgId, IsAdminUser());
             if (result == null) return NotFound(new { message = "Grievance not found." });
 
@@ -56,6 +61,13 @@ namespace PrivacyGuard.Controllers
         {
             var claims = GetUserClaims();
             if (!claims.isValid) return Unauthorized();
+
+            var userType = User.FindFirstValue("UserType");
+
+            if(userType != "DataPrincipal")
+            {
+                return Forbid();
+            }
 
             var ticketId = await _grievanceService.CreateGrievanceAsync(claims.userId, claims.orgId, dto);
             return Ok(new { message = "Grievance submitted successfully.", ticketId = ticketId });

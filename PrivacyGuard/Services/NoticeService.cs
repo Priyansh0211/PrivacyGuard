@@ -221,6 +221,7 @@ namespace PrivacyGuard.Services
 
         return true;
     }
+
         public async Task<Guid?> CreateNewVersionAsync(Guid originalId, Guid orgId)
         {
             var oldNotice = await _noticeRepo.GetNoticeByIdAsync(originalId, orgId);
