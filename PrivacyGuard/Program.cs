@@ -1,4 +1,5 @@
 ﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -13,7 +14,6 @@ using PrivacyGuard.Services;
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -182,7 +182,26 @@ builder.Services.AddHostedService<RetentionBackgroundService>();
 builder.Services.AddScoped<IRuleAndActRepository, RuleAndActRepository>();
 builder.Services.AddScoped<IRuleAndActService, RuleAndActService>();
 
-builder.Services.AddDataProtection();
+// ---- Encryption keys for saved connection strings and identity keys ----
+// Without PersistKeysToFileSystem the keys live in a per-machine/per-container default location;
+// a redeploy or a new server then makes every saved data-source login undecryptable.
+// Production: point DataProtection:KeysPath at a persistent, backed-up folder (or switch to
+// Azure Key Vault / a certificate with ProtectKeysWith...), and keep the same ApplicationName.
+var configuredKeysPath = builder.Configuration["DataProtection:KeysPath"];
+var dataProtectionKeysPath = string.IsNullOrWhiteSpace(configuredKeysPath)
+    ? Path.Combine(builder.Environment.ContentRootPath, "App_Data", "DataProtectionKeys")
+    : configuredKeysPath;
+Directory.CreateDirectory(dataProtectionKeysPath);
+builder.Services.AddDataProtection()
+    .SetApplicationName("Kavach")
+    .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionKeysPath));
+
+// ---- Direct DB connectors (one per engine) ----
+builder.Services.AddSingleton<PrivacyGuard.Connectors.ConnectorNetworkGuard>();
+builder.Services.AddSingleton<PrivacyGuard.Connectors.ISourceConnector, PrivacyGuard.Connectors.SqlServerSourceConnector>();
+builder.Services.AddSingleton<PrivacyGuard.Connectors.ISourceConnector, PrivacyGuard.Connectors.MySqlSourceConnector>();
+builder.Services.AddSingleton<PrivacyGuard.Connectors.ISourceConnector, PrivacyGuard.Connectors.PostgreSqlSourceConnector>();
+builder.Services.AddSingleton<PrivacyGuard.Connectors.ISourceConnectorFactory, PrivacyGuard.Connectors.SourceConnectorFactory>();
 builder.Services.AddScoped<IDataSourceRepository, DataSourceRepository>();
 builder.Services.AddScoped<IDataSourceService, DataSourceService>();
 
@@ -199,7 +218,6 @@ builder.Services.AddScoped<IComplianceJobRepository, ComplianceJobRepository>();
 builder.Services.AddScoped<IComplianceJobService, ComplianceJobService>();
 
 builder.Services.AddHostedService<ComplianceJobWorker>();
-builder.Services.AddHostedService<ReportCleanupBackgroundService>();
 
 // 5. Configure CORS
 var allowedOrigins = builder.Configuration
@@ -214,36 +232,6 @@ builder.Services.AddCors(options =>
               .AllowAnyHeader()
               .AllowAnyMethod()
               .AllowCredentials();
-    });
-});
-
-builder.Services.AddRateLimiter(options =>
-{
-    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-
-    options.OnRejected = async (context, cancellationToken) =>
-    {
-        context.HttpContext.Response.ContentType = "application/json";
-        await context.HttpContext.Response.WriteAsJsonAsync(new
-        {
-            message = "Too many authentication attempts. Please try again after 1 minute."
-        }, cancellationToken);
-    };
-
-    // Auth endpoints (login, verify-otp, forgot-password, reset-password) ke liye strict policy
-    options.AddPolicy("AuthBruteForcePolicy", httpContext =>
-    {
-        var ipAddress = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-
-        return RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: ipAddress,
-            factory: _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = 10,                      // 1 minute mein max 10 attempts
-                Window = TimeSpan.FromMinutes(1),
-                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
-                QueueLimit = 0                        // Extra requests queue nahi hongi, seedha 429
-            });
     });
 });
 
@@ -277,17 +265,15 @@ app.UseExceptionHandler(errorApp =>
         await context.Response.WriteAsync(JsonSerializer.Serialize(response));
     });
 });
-if (app.Environment.IsDevelopment())
-{
-    app.UseSwagger();
-    app.UseSwaggerUI();
-}
 
-app.UseMiddleware<PrivacyGuard.Middleware.GlobalExceptionMiddleware>();
+// 6. Configure HTTP Request Pipeline
+app.UseSwagger();
+app.UseSwaggerUI();
+
 app.UseHttpsRedirection();
 app.UseRouting();
 app.UseCors("KavachCors");
-app.UseRateLimiter();
+
 app.UseAuthentication();
 app.UseAuthorization();
 

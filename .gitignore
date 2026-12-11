@@ -480,3 +480,6 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Kavach Data Protection key ring (never commit; back it up separately)
+**/App_Data/DataProtectionKeys/
