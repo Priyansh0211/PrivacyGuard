@@ -113,12 +113,19 @@ namespace PrivacyGuard.Services
 </body>
 </html>"
             }.ToMessageBody();
-
-            using var smtp = new SmtpClient();
-            await smtp.ConnectAsync(smtpHost, smtpPort, SecureSocketOptions.StartTls);
-            await smtp.AuthenticateAsync(senderEmail, appPassword);
-            await smtp.SendAsync(email);
-            await smtp.DisconnectAsync(true);
+            try
+            {
+                using var smtp = new SmtpClient();
+                await smtp.ConnectAsync(smtpHost, smtpPort, SecureSocketOptions.StartTls);
+                await smtp.AuthenticateAsync(senderEmail, appPassword);
+                await smtp.SendAsync(email);
+                await smtp.DisconnectAsync(true);
+            }
+            catch (SmtpCommandException ex) when (ex.Message.Contains("5.4.5"))
+            {
+                // Dev/Testing fallback: Gmail daily quota full hone par OTP console par dikhao
+                Console.WriteLine($"[DEV FALLBACK - SMTP LIMIT] To: {toEmail} | OTP: {otp}");
+            }
         }
     }
 }
