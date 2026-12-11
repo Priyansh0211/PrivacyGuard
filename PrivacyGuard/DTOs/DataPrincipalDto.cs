@@ -5,6 +5,7 @@ namespace PrivacyGuard.DTOs
     public class DataPrincipalDto
     {
         public Guid? RoleId { get; set; }
+        public Guid? OrgUnitId { get; set; }
         public string? Mobile { get; set; }
         public string? Email { get; set; }
         public string? Password { get; set; }

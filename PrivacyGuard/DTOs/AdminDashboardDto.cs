@@ -3,7 +3,8 @@
     public class AdminDashboardDto
     {
         // 1. Overall Health
-        public int ComplianceHealthScore { get; set; }
+        public int? ComplianceHealthScore { get; set; }
+        public string StandingLabel { get; set; } = "Not Started";
 
         // 2. Basic Stats
         public int TotalUsers { get; set; }

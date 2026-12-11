@@ -18,7 +18,8 @@ namespace PrivacyGuard.DTOs
         [Required, MaxLength(150)]
         public string Name { get; set; } = string.Empty;
 
-        [Required, MinLength(1 , ErrorMessage = "At least one member is required.")]
+        [Required(ErrorMessage = "At least one audience member is required.")]
+        [MinLength(1, ErrorMessage = "At least one audience member is required.")]
         public List<CampaignAudienceGroupMemberRequestDto> Members { get; set; } = new();
     }
 
@@ -27,7 +28,8 @@ namespace PrivacyGuard.DTOs
         [Required, MaxLength(150)]
         public string Name { get; set; } = string.Empty;
 
-        [Required, MinLength(1 , ErrorMessage = "At least one member is required."  )]
+        [Required(ErrorMessage = "At least one audience member is required.")]
+        [MinLength(1, ErrorMessage = "At least one audience member is required.")]
         public List<CampaignAudienceGroupMemberRequestDto> Members { get; set; } = new();
     }
 

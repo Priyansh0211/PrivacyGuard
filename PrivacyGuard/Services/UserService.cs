@@ -185,14 +185,13 @@ namespace PrivacyGuard.Services
                 return (false, "User not found or you don't have permission to modify this user.");
             }
 
-            if (string.IsNullOrWhiteSpace(request.FullName) || string.IsNullOrWhiteSpace(request.Email))
+            if (string.IsNullOrWhiteSpace(request.FullName))
             {
-                return (false, "Full name and email are required.");
+                return (false, "Full name is required.");
             }
 
             bool callerIsSuper = RoleGuard.IsSuperRole(callerRole);
 
-            // Branch scoping: target user apni branch me hona chahiye
             var allowedUnits = await _scope.GetAllowedUnitIdsAsync(organizationId, callerRole, callerUnitId);
             if (allowedUnits != null && (!user.OrgUnitId.HasValue || !allowedUnits.Contains(user.OrgUnitId.Value)))
             {
@@ -204,7 +203,6 @@ namespace PrivacyGuard.Services
                 return (false, "You are not allowed to modify an admin account.");
             }
 
-            // Jis user ke paas tumse zyada access hai usse edit nahi kar sakte
             if (user.RoleId.HasValue && !await _scope.CanAssignRoleAsync(callerUserId, callerRole, user.RoleId.Value))
             {
                 return (false, "You cannot modify a user who has more access than you.");
@@ -228,19 +226,17 @@ namespace PrivacyGuard.Services
                 return (false, "You cannot change your own role.");
             }
 
-            // Role badal raha hai to nayi role ki permissions caller ke paas honi chahiye
             if (roleChanged && !await _scope.CanAssignRoleAsync(callerUserId, callerRole, newRole.Id))
             {
                 return (false, "You cannot assign a role that has permissions you do not have.");
             }
 
-            // OrgUnit: null = no change, Guid.Empty = unit se hata do, value = nayi unit
             Guid? newOrgUnitId = user.OrgUnitId;
             if (request.OrgUnitId.HasValue)
             {
                 if (request.OrgUnitId.Value == Guid.Empty)
                 {
-                    // Scoped caller user ko branch se bahar nahi nikal sakta
+                    
                     if (allowedUnits != null)
                         return (false, "You cannot remove a user from your branch.");
 
@@ -260,18 +256,8 @@ namespace PrivacyGuard.Services
                 }
             }
 
-            if (!string.Equals(user.Email, request.Email, StringComparison.OrdinalIgnoreCase))
-            {
-                bool emailExists = await _userRepository.CheckEmailExistsAsync(request.Email);
-                if (emailExists)
-                {
-                    return (false, "This email is already in use by another account.");
-                }
-            }
-
-            user.FullName = request.FullName;
-            user.Email = request.Email;
-            user.PhoneNumber = request.PhoneNumber;
+            user.FullName = request.FullName.Trim();
+            user.PhoneNumber = string.IsNullOrWhiteSpace(request.PhoneNumber) ? null : request.PhoneNumber.Trim();
             user.RoleId = newRole.Id;
             user.OrgUnitId = newOrgUnitId;
             user.UpdatedAt = DateTime.UtcNow;
