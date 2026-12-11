@@ -265,6 +265,9 @@ namespace PrivacyGuard.Services
                 return (false, string.Empty, "Organization account is disabled");
 
             var identityId = internalUser?.UserId ?? dataPrincipal!.DataPrincipalId;
+
+            var issuedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+
             var claims = new List<Claim>
             {
                 new Claim(ClaimTypes.NameIdentifier, identityId.ToString()),
@@ -273,7 +276,8 @@ namespace PrivacyGuard.Services
                 new Claim("UserType", userType),
                 new Claim("OrganizationId", organizationId.ToString()),
                 new Claim(ClaimTypes.Name,name),
-                new Claim("OrgName", orgName)
+                new Claim("OrgName", orgName),
+                new Claim(JwtRegisteredClaimNames.Iat, issuedAtUnix, ClaimValueTypes.Integer64)
             };
 
 
@@ -446,6 +450,7 @@ namespace PrivacyGuard.Services
 
             if (IsForgotOtpLockedOut(normalizedEmail, out int remainingMinutes))
                 return (false, $"Too many invalid OTP attempts. Try again in {remainingMinutes} minute(s).");
+
             if (!_cache.TryGetValue(cacheKey, out string? cachedOtp))
                 return (false, "Invalid or expired OTP.");
 
