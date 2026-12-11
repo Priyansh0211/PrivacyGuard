@@ -1,10 +1,7 @@
-﻿using System.Data;
-using System.Net;
-using System.Net.Sockets;
-using System.Text.RegularExpressions;
+﻿using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using PrivacyGuard.Connectors;
 using PrivacyGuard.Data;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
@@ -20,15 +17,21 @@ namespace PrivacyGuard.Services
         private readonly ISchemaFieldMappingRepository _repository;
         private readonly ApplicationDbContext _context;
         private readonly IDataProtector _protector;
+        private readonly ISourceConnectorFactory _connectors;
+        private readonly ConnectorNetworkGuard _networkGuard;
 
         public SchemaFieldMappingService(
             ISchemaFieldMappingRepository repository,
             ApplicationDbContext context,
-            IDataProtectionProvider dataProtectionProvider)
+            IDataProtectionProvider dataProtectionProvider,
+            ISourceConnectorFactory connectors,
+            ConnectorNetworkGuard networkGuard)
         {
             _repository = repository;
             _context = context;
             _protector = dataProtectionProvider.CreateProtector(ProtectorPurpose);
+            _connectors = connectors;
+            _networkGuard = networkGuard;
         }
 
         public async Task<List<DiscoveredColumnDto>> DiscoverColumnsAsync(
@@ -56,58 +59,54 @@ namespace PrivacyGuard.Services
                 return DiscoverInternalDataPrincipalColumns(mappingLookup, schemaFilter, tableFilter);
             }
 
+            if (!_connectors.Supports(ds.DbType))
+                throw new InvalidOperationException($"Schema discovery is not available for '{ds.DbType}' sources.");
+
             var protectedConn = ds.EncryptedDiscoveryConnStr ?? ds.EncryptedExecutionConnStr;
             if (string.IsNullOrWhiteSpace(protectedConn))
-                throw new InvalidOperationException("No discovery connection string configured for this data source.");
+                throw new InvalidOperationException("No discovery login is saved for this data source.");
 
-            var connStr = _protector.Unprotect(protectedConn);
-            ValidateSqlConnectionString(connStr);
+            var connector = _connectors.Get(ds.DbType);
 
-            var results = new List<DiscoveredColumnDto>();
-
+            string connStr;
             try
             {
-                await using var conn = new SqlConnection(connStr);
-                await conn.OpenAsync(cancellationToken);
-
-                const string sql = @"
-                    SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, DATA_TYPE, IS_NULLABLE
-                    FROM INFORMATION_SCHEMA.COLUMNS
-                    WHERE (@SchemaFilter IS NULL OR TABLE_SCHEMA = @SchemaFilter)
-                      AND (@TableFilter IS NULL OR TABLE_NAME LIKE '%' + @TableFilter + '%')
-                    ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION;";
-
-                await using var cmd = new SqlCommand(sql, conn);
-                cmd.Parameters.Add("@SchemaFilter", SqlDbType.NVarChar, 128).Value =
-                    string.IsNullOrWhiteSpace(schemaFilter) ? DBNull.Value : schemaFilter.Trim();
-                cmd.Parameters.Add("@TableFilter", SqlDbType.NVarChar, 128).Value =
-                    string.IsNullOrWhiteSpace(tableFilter) ? DBNull.Value : tableFilter.Trim();
-
-                await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-                while (await reader.ReadAsync(cancellationToken))
-                {
-                    var schemaName = reader.GetString(0);
-                    var tableName = reader.GetString(1);
-                    var columnName = reader.GetString(2);
-                    var dataType = reader.GetString(3);
-                    var isNullable = string.Equals(reader.GetString(4), "YES", StringComparison.OrdinalIgnoreCase);
-
-                    var key = $"{schemaName}.{tableName}.{columnName}".ToLowerInvariant();
-                    var alreadyMapped = mappingLookup.TryGetValue(key, out var mappingId);
-
-                    results.Add(new DiscoveredColumnDto(
-                        schemaName,
-                        tableName,
-                        columnName,
-                        dataType,
-                        isNullable,
-                        alreadyMapped,
-                        alreadyMapped ? mappingId : null));
-                }
+                connStr = _protector.Unprotect(protectedConn);
             }
-            catch (SqlException)
+            catch (System.Security.Cryptography.CryptographicException)
             {
-                throw new InvalidOperationException("Unable to read schema metadata from target SQL Server.");
+                throw new InvalidOperationException(
+                    "The saved login can no longer be decrypted. Edit the data source and enter the password again.");
+            }
+
+            connector.Validate(connStr);
+            await _networkGuard.EnsureAllowedAsync(connector.Parse(connStr).Host, cancellationToken);
+
+            List<SourceColumn> columns;
+            try
+            {
+                columns = await connector.GetColumnsAsync(connStr, schemaFilter, tableFilter, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                throw new InvalidOperationException(
+                    "Unable to read schema metadata: " + connector.DescribeFailure(ex));
+            }
+
+            var results = new List<DiscoveredColumnDto>(columns.Count);
+            foreach (var c in columns)
+            {
+                var key = $"{c.SchemaName}.{c.TableName}.{c.ColumnName}".ToLowerInvariant();
+                var alreadyMapped = mappingLookup.TryGetValue(key, out var mappingId);
+
+                results.Add(new DiscoveredColumnDto(
+                    c.SchemaName,
+                    c.TableName,
+                    c.ColumnName,
+                    c.DataType,
+                    c.IsNullable,
+                    alreadyMapped,
+                    alreadyMapped ? mappingId : null));
             }
 
             return results;
@@ -316,37 +315,6 @@ namespace PrivacyGuard.Services
                     return new DiscoveredColumnDto(c.Item1, c.Item2, c.Item3, c.Item4, c.Item5, mapped, mapped ? id : null);
                 })
                 .ToList();
-        }
-
-        private static void ValidateSqlConnectionString(string connectionString)
-        {
-            var builder = new SqlConnectionStringBuilder(connectionString);
-            if (string.IsNullOrWhiteSpace(builder.DataSource) || string.IsNullOrWhiteSpace(builder.InitialCatalog))
-                throw new ArgumentException("Server and Initial Catalog are required.");
-            if (builder.IntegratedSecurity || !string.IsNullOrWhiteSpace(builder.AttachDBFilename) || !builder.Encrypt)
-                throw new ArgumentException("Connection string violates TLS or security policy.");
-
-            var host = builder.DataSource.Split(',')[0].Split('\\')[0].Trim().Trim('[', ']');
-            if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("Localhost target is not permitted.");
-
-            if (IPAddress.TryParse(host, out var ip))
-            {
-                if (IPAddress.IsLoopback(ip) || ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal)
-                    throw new ArgumentException("Restricted IP address is not permitted.");
-
-                var bytes = ip.GetAddressBytes();
-                if (ip.AddressFamily == AddressFamily.InterNetwork && bytes.Length == 4)
-                {
-                    if (bytes[0] == 10 || bytes[0] == 127
-                        || (bytes[0] == 169 && bytes[1] == 254)
-                        || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
-                        || (bytes[0] == 192 && bytes[1] == 168))
-                    {
-                        throw new ArgumentException("Private or link-local IP is not permitted.");
-                    }
-                }
-            }
         }
 
         private static SchemaFieldMappingResponse MapToResponse(SchemaFieldMapping m)

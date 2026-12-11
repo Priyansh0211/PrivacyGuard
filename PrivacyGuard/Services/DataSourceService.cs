@@ -1,7 +1,5 @@
-﻿using System.Net;
-using System.Net.Sockets;
-using Microsoft.AspNetCore.DataProtection;
-using Microsoft.Data.SqlClient;
+﻿﻿using Microsoft.AspNetCore.DataProtection;
+using PrivacyGuard.Connectors;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
@@ -10,17 +8,27 @@ namespace PrivacyGuard.Services
 {
     public class DataSourceService : IDataSourceService
     {
+        // Same purpose string as before, so values saved by the old code still decrypt.
         private const string ProtectorPurpose = "Kavach.DataSource.ConnectionStrings.v1";
 
         private readonly IDataSourceRepository _repository;
         private readonly IDataProtector _protector;
+        private readonly ISourceConnectorFactory _connectors;
+        private readonly ConnectorNetworkGuard _networkGuard;
+        private readonly ILogger<DataSourceService> _logger;
 
         public DataSourceService(
             IDataSourceRepository repository,
-            IDataProtectionProvider dataProtectionProvider)
+            IDataProtectionProvider dataProtectionProvider,
+            ISourceConnectorFactory connectors,
+            ConnectorNetworkGuard networkGuard,
+            ILogger<DataSourceService> logger)
         {
             _repository = repository;
             _protector = dataProtectionProvider.CreateProtector(ProtectorPurpose);
+            _connectors = connectors;
+            _networkGuard = networkGuard;
+            _logger = logger;
         }
 
         public async Task<List<DataSourceResponse>> GetAllAsync(
@@ -51,29 +59,14 @@ namespace PrivacyGuard.Services
             if (string.IsNullOrWhiteSpace(request.SourceName))
                 throw new ArgumentException("SourceName is required.");
 
+            if (!Enum.IsDefined(request.DbType))
+                throw new ArgumentException("Unknown database type.");
+
             var existing = await _repository.GetByNameAsync(
-                request.SourceName, organizationId, cancellationToken);
+                request.SourceName.Trim(), organizationId, cancellationToken);
 
             if (existing != null)
                 throw new InvalidOperationException("A data source with this name already exists.");
-
-            string? encryptedDiscovery = null;
-            string? encryptedExecution = null;
-
-            if (request.DbType == DataSourceDbType.SqlServer)
-            {
-                if (!string.IsNullOrWhiteSpace(request.DiscoveryConnectionString))
-                {
-                    ValidateSqlConnectionString(request.DiscoveryConnectionString);
-                    encryptedDiscovery = _protector.Protect(request.DiscoveryConnectionString);
-                }
-
-                if (!string.IsNullOrWhiteSpace(request.ExecutionConnectionString))
-                {
-                    ValidateSqlConnectionString(request.ExecutionConnectionString);
-                    encryptedExecution = _protector.Protect(request.ExecutionConnectionString);
-                }
-            }
 
             var entity = new DataSourceConfig
             {
@@ -81,19 +74,27 @@ namespace PrivacyGuard.Services
                 OrgUnitId = request.OrgUnitId,
                 SourceName = request.SourceName.Trim(),
                 DbType = request.DbType,
-                ConnectionMode = string.IsNullOrWhiteSpace(request.ConnectionMode)
-                    ? "DirectTls"
-                    : request.ConnectionMode.Trim(),
-                EncryptedDiscoveryConnStr = encryptedDiscovery,
-                EncryptedExecutionConnStr = encryptedExecution,
-                LastHealthStatus = request.DbType == DataSourceDbType.Internal
-                    ? "Healthy"
-                    : "PendingCheck",
-                LastCheckedAtUtc = request.DbType == DataSourceDbType.Internal
-                    ? DateTime.UtcNow
-                    : null,
+                ConnectionMode = NormalizeMode(request.ConnectionMode, request.DbType),
                 IsActive = true
             };
+
+            if (request.DbType == DataSourceDbType.Internal)
+            {
+                entity.LastHealthStatus = "Healthy";
+                entity.LastCheckedAtUtc = DateTime.UtcNow;
+            }
+            else
+            {
+                var connector = _connectors.Get(request.DbType);
+
+                var input = new ConnectionInput(
+                    request.Host, request.Port, request.DatabaseName, request.TrustServerCertificate,
+                    request.Discovery, request.Execution, RemoveExecution: false,
+                    request.DiscoveryConnectionString, request.ExecutionConnectionString);
+
+                await ApplyConnectionAsync(entity, connector, input, cancellationToken);
+                entity.LastHealthStatus = "PendingCheck";
+            }
 
             var created = await _repository.CreateAsync(entity, cancellationToken);
             return MapToResponse(created);
@@ -113,29 +114,37 @@ namespace PrivacyGuard.Services
                 throw new ArgumentException("SourceName is required.");
 
             var duplicate = await _repository.GetByNameAsync(
-                request.SourceName, organizationId, cancellationToken);
+                request.SourceName.Trim(), organizationId, cancellationToken);
 
             if (duplicate != null && duplicate.Id != id)
                 throw new InvalidOperationException("A data source with this name already exists.");
 
             entity.OrgUnitId = request.OrgUnitId;
             entity.SourceName = request.SourceName.Trim();
-            entity.ConnectionMode = string.IsNullOrWhiteSpace(request.ConnectionMode)
-                ? entity.ConnectionMode
-                : request.ConnectionMode.Trim();
+            if (!string.IsNullOrWhiteSpace(request.ConnectionMode))
+                entity.ConnectionMode = NormalizeMode(request.ConnectionMode, entity.DbType);
 
-            if (!string.IsNullOrWhiteSpace(request.DiscoveryConnectionString))
+            if (entity.DbType != DataSourceDbType.Internal)
             {
-                ValidateSqlConnectionString(request.DiscoveryConnectionString);
-                entity.EncryptedDiscoveryConnStr = _protector.Protect(request.DiscoveryConnectionString);
+                var connector = _connectors.Get(entity.DbType);
+
+                var input = new ConnectionInput(
+                    request.Host, request.Port, request.DatabaseName, request.TrustServerCertificate,
+                    request.Discovery, request.Execution, request.RemoveExecution,
+                    request.DiscoveryConnectionString, request.ExecutionConnectionString);
+
+                var targetChanged = await ApplyConnectionAsync(entity, connector, input, cancellationToken);
+                if (targetChanged)
+                {
+                    // Old test results no longer describe this target.
+                    entity.LastHealthStatus = "PendingCheck";
+                    entity.LastCheckedAtUtc = null;
+                    entity.ServerVersion = null;
+                    entity.DiscoveryLoginCanWrite = null;
+                }
             }
 
-            if (!string.IsNullOrWhiteSpace(request.ExecutionConnectionString))
-            {
-                ValidateSqlConnectionString(request.ExecutionConnectionString);
-                entity.EncryptedExecutionConnStr = _protector.Protect(request.ExecutionConnectionString);
-            }
-
+            entity.UpdatedAtUtc = DateTime.UtcNow;
             var updated = await _repository.UpdateAsync(entity, cancellationToken);
             return MapToResponse(updated);
         }
@@ -169,111 +178,295 @@ namespace PrivacyGuard.Services
                     entity.Id, true, "Healthy", "Internal Kavach data source is active.", now);
             }
 
-            var protectedConn = entity.EncryptedDiscoveryConnStr ?? entity.EncryptedExecutionConnStr;
-            if (string.IsNullOrWhiteSpace(protectedConn))
+            if (entity.ConnectionMode != ConnectorModes.DirectTls)
+            {
+                return new ConnectionHealthResult(
+                    entity.Id, false, "Unsupported", $"Connection mode '{entity.ConnectionMode}' is not available yet.", now);
+            }
+
+            var protectedDiscovery = entity.EncryptedDiscoveryConnStr ?? entity.EncryptedExecutionConnStr;
+            if (string.IsNullOrWhiteSpace(protectedDiscovery))
             {
                 entity.LastHealthStatus = "Unconfigured";
                 entity.LastCheckedAtUtc = now;
                 await _repository.UpdateAsync(entity, cancellationToken);
 
                 return new ConnectionHealthResult(
-                    entity.Id, false, "Unconfigured", "No connection string configured.", now);
+                    entity.Id, false, "Unconfigured", "No login is saved for this source.", now);
             }
 
+            var connector = _connectors.Get(entity.DbType);
+
+            SourceTestResult discoveryResult;
             try
             {
-                var rawConnStr = _protector.Unprotect(protectedConn);
-                ValidateSqlConnectionString(rawConnStr);
-
-                await using var conn = new SqlConnection(rawConnStr);
-                await conn.OpenAsync(cancellationToken);
-
-                entity.LastHealthStatus = "Healthy";
-                entity.LastCheckedAtUtc = now;
-                await _repository.UpdateAsync(entity, cancellationToken);
-
-                return new ConnectionHealthResult(
-                    entity.Id, true, "Healthy", "Connection succeeded over TLS.", now);
+                var connStr = Unprotect(protectedDiscovery);
+                connector.Validate(connStr);
+                await _networkGuard.EnsureAllowedAsync(connector.Parse(connStr).Host, cancellationToken);
+                discoveryResult = await connector.TestAsync(connStr, cancellationToken);
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                // Sanitized error: do not expose host, credentials, or internal SQL stack details
+                var message = ex is ArgumentException or InvalidOperationException
+                    ? ex.Message
+                    : connector.DescribeFailure(ex);
+
+                // Full exception goes to the server log only, never to the API response.
+                _logger.LogWarning(ex, "Connection test failed for data source {DataSourceId}", entity.Id);
+
                 entity.LastHealthStatus = "Unreachable";
                 entity.LastCheckedAtUtc = now;
                 await _repository.UpdateAsync(entity, cancellationToken);
 
-                return new ConnectionHealthResult(
-                    entity.Id,
-                    false,
-                    "Unreachable",
-                    "Unable to reach data source. Verify TLS, host, and credentials.",
-                    now);
-            }
-        }
-
-        private static void ValidateSqlConnectionString(string connectionString)
-        {
-            var builder = new SqlConnectionStringBuilder(connectionString);
-
-            if (string.IsNullOrWhiteSpace(builder.DataSource)
-                || string.IsNullOrWhiteSpace(builder.InitialCatalog))
-            {
-                throw new ArgumentException("Server and Initial Catalog are required.");
+                return new ConnectionHealthResult(entity.Id, false, "Unreachable", message, now);
             }
 
-            if (builder.IntegratedSecurity)
-                throw new ArgumentException("Integrated Security is not allowed.");
-
-            if (!string.IsNullOrWhiteSpace(builder.AttachDBFilename))
-                throw new ArgumentException("AttachDbFilename is not allowed.");
-
-            if (!builder.Encrypt)
-                throw new ArgumentException("Connection string must enforce Encrypt=True.");
-
-            var host = ExtractHost(builder.DataSource);
-            if (IsPrivateOrLocalHost(host))
-                throw new ArgumentException("Target host address is not permitted.");
-        }
-
-        private static string ExtractHost(string dataSource)
-        {
-            var withoutPrefix = dataSource.Contains(',')
-                ? dataSource.Split(',')[0]
-                : dataSource;
-
-            if (withoutPrefix.Contains('\\'))
-                withoutPrefix = withoutPrefix.Split('\\')[0];
-
-            return withoutPrefix.Trim().Trim('[', ']');
-        }
-
-        private static bool IsPrivateOrLocalHost(string host)
-        {
-            if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
-                return true;
-
-            if (IPAddress.TryParse(host, out var ip))
+            // Optional second test: the write login, if one is saved.
+            bool? executionHealthy = null;
+            string? executionMessage = null;
+            if (!string.IsNullOrWhiteSpace(entity.EncryptedDiscoveryConnStr)
+                && !string.IsNullOrWhiteSpace(entity.EncryptedExecutionConnStr))
             {
-                if (IPAddress.IsLoopback(ip) || ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal)
-                    return true;
-
-                var bytes = ip.GetAddressBytes();
-                if (ip.AddressFamily == AddressFamily.InterNetwork && bytes.Length == 4)
+                try
                 {
-                    // 10.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16
-                    if (bytes[0] == 10 || bytes[0] == 127)
-                        return true;
-                    if (bytes[0] == 169 && bytes[1] == 254)
-                        return true;
-                    if (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
-                        return true;
-                    if (bytes[0] == 192 && bytes[1] == 168)
-                        return true;
+                    var execConnStr = Unprotect(entity.EncryptedExecutionConnStr);
+                    connector.Validate(execConnStr);
+                    await connector.TestAsync(execConnStr, cancellationToken);
+                    executionHealthy = true;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    _logger.LogWarning(ex, "Execution login test failed for data source {DataSourceId}", entity.Id);
+                    executionHealthy = false;
+                    executionMessage = "Write login: " + (ex is ArgumentException or InvalidOperationException
+                        ? ex.Message
+                        : connector.DescribeFailure(ex));
                 }
             }
 
-            return false;
+            entity.LastHealthStatus = "Healthy";
+            entity.LastCheckedAtUtc = now;
+            entity.ServerVersion = discoveryResult.ServerVersion;
+            entity.DiscoveryLoginCanWrite = discoveryResult.LoginCanWrite;
+            await _repository.UpdateAsync(entity, cancellationToken);
+
+            var warnings = new List<string>();
+            if (discoveryResult.LoginCanWrite == true)
+                warnings.Add("The discovery login can change data. Ask the DBA for a read-only login.");
+            if (entity.TrustServerCertificate)
+                warnings.Add("The server certificate is not being verified.");
+            if (executionMessage != null)
+                warnings.Add(executionMessage);
+
+            return new ConnectionHealthResult(
+                entity.Id,
+                true,
+                "Healthy",
+                $"Connected over TLS to {discoveryResult.ServerVersion}.",
+                now,
+                discoveryResult.ServerVersion,
+                discoveryResult.LoginCanWrite,
+                executionHealthy,
+                warnings.Count == 0 ? null : string.Join(" ", warnings));
         }
+
+        // ------------------------------------------------------------------------------------
+
+        private sealed record ConnectionInput(
+            string? Host,
+            int? Port,
+            string? DatabaseName,
+            bool? TrustServerCertificate,
+            SourceCredentialRequest? Discovery,
+            SourceCredentialRequest? Execution,
+            bool RemoveExecution,
+            string? LegacyDiscoveryConnectionString,
+            string? LegacyExecutionConnectionString);
+
+        private sealed record Credential(string Username, string Password);
+
+        /// <summary>
+        /// Works out the target and both logins from the request plus whatever is already saved,
+        /// builds TLS-only connection strings, checks the host, encrypts them, and fills the
+        /// non-secret display fields. Returns true when host, port or database changed.
+        /// </summary>
+        private async Task<bool> ApplyConnectionAsync(
+            DataSourceConfig entity,
+            ISourceConnector connector,
+            ConnectionInput input,
+            CancellationToken cancellationToken)
+        {
+            var savedDiscovery = TryParseSaved(connector, entity.EncryptedDiscoveryConnStr);
+            var savedExecution = TryParseSaved(connector, entity.EncryptedExecutionConnStr);
+
+            // Older clients may still send a full connection string; read it into parts.
+            var legacyDiscovery = ParseLegacy(connector, input.LegacyDiscoveryConnectionString);
+            var legacyExecution = ParseLegacy(connector, input.LegacyExecutionConnectionString);
+
+            var host = FirstNonBlank(input.Host, legacyDiscovery?.Host, legacyExecution?.Host, entity.Host, savedDiscovery?.Host, savedExecution?.Host);
+            var database = FirstNonBlank(input.DatabaseName, legacyDiscovery?.DatabaseName, legacyExecution?.DatabaseName, entity.DatabaseName, savedDiscovery?.DatabaseName, savedExecution?.DatabaseName);
+            var port = input.Port ?? legacyDiscovery?.Port ?? legacyExecution?.Port ?? entity.Port ?? savedDiscovery?.Port ?? connector.DefaultPort;
+            var trust = input.TrustServerCertificate ?? legacyDiscovery?.TrustServerCertificate ?? entity.TrustServerCertificate;
+
+            if (string.IsNullOrWhiteSpace(host))
+                throw new ArgumentException("Host is required.");
+            if (string.IsNullOrWhiteSpace(database))
+                throw new ArgumentException("Database name is required.");
+            if (port is < 1 or > 65535)
+                throw new ArgumentException("Port must be between 1 and 65535.");
+            if (host.Length > 255 || database.Length > 128)
+                throw new ArgumentException("Host or database name is too long.");
+
+            host = host.Trim();
+            database = database.Trim();
+
+            await _networkGuard.EnsureAllowedAsync(host, cancellationToken);
+
+            // Old records may only have a write login saved; it then also serves for discovery
+            // until the admin adds a separate read-only login.
+            var discovery = ResolveCredential("discovery", input.Discovery, legacyDiscovery, savedDiscovery ?? savedExecution, required: true)!;
+            var execution = input.RemoveExecution
+                ? null
+                : ResolveCredential("write", input.Execution, legacyExecution, savedExecution, required: false);
+
+            var targetChanged =
+                !string.Equals(entity.Host, host, StringComparison.OrdinalIgnoreCase)
+                || entity.Port != port
+                || !string.Equals(entity.DatabaseName, database, StringComparison.OrdinalIgnoreCase);
+
+            entity.Host = host;
+            entity.Port = port;
+            entity.DatabaseName = database;
+            entity.TrustServerCertificate = trust;
+
+            entity.EncryptedDiscoveryConnStr = BuildAndProtect(connector, host, port, database, trust, discovery);
+            entity.DiscoveryUsername = discovery.Username;
+
+            if (execution == null)
+            {
+                entity.EncryptedExecutionConnStr = null;
+                entity.ExecutionUsername = null;
+            }
+            else
+            {
+                entity.EncryptedExecutionConnStr = BuildAndProtect(connector, host, port, database, trust, execution);
+                entity.ExecutionUsername = execution.Username;
+            }
+
+            return targetChanged;
+        }
+
+        private static Credential? ResolveCredential(
+            string label,
+            SourceCredentialRequest? requested,
+            ConnectionDetails? legacy,
+            ConnectionDetails? saved,
+            bool required)
+        {
+            string? username;
+            string? password;
+
+            if (requested != null && !string.IsNullOrWhiteSpace(requested.Username))
+            {
+                username = requested.Username.Trim();
+                password = string.IsNullOrEmpty(requested.Password) ? null : requested.Password;
+
+                // A blank password means "keep the saved one", but only for the same username.
+                if (password == null && saved != null
+                    && string.Equals(saved.Username, username, StringComparison.Ordinal))
+                {
+                    password = saved.Password;
+                }
+            }
+            else if (legacy != null)
+            {
+                username = legacy.Username;
+                password = legacy.Password;
+            }
+            else if (saved != null)
+            {
+                username = saved.Username;
+                password = saved.Password;
+            }
+            else
+            {
+                if (required)
+                    throw new ArgumentException($"The {label} username and password are required.");
+                return null;
+            }
+
+            if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password))
+                throw new ArgumentException($"The {label} username and password are required.");
+            if (username.Length > 128 || password.Length > 256)
+                throw new ArgumentException($"The {label} username or password is too long.");
+
+            return new Credential(username, password);
+        }
+
+        private string BuildAndProtect(
+            ISourceConnector connector, string host, int port, string database, bool trust, Credential credential)
+        {
+            var connStr = connector.BuildConnectionString(
+                new ConnectionDetails(host, port, database, credential.Username, credential.Password, trust));
+            connector.Validate(connStr);
+            return _protector.Protect(connStr);
+        }
+
+        private ConnectionDetails? TryParseSaved(ISourceConnector connector, string? protectedValue)
+        {
+            if (string.IsNullOrWhiteSpace(protectedValue))
+                return null;
+            try
+            {
+                return connector.Parse(_protector.Unprotect(protectedValue));
+            }
+            catch (System.Security.Cryptography.CryptographicException)
+            {
+                // Key ring changed (e.g. keys were not persisted). The user must re-enter the password.
+                return null;
+            }
+        }
+
+        private static ConnectionDetails? ParseLegacy(ISourceConnector connector, string? connectionString)
+        {
+            if (string.IsNullOrWhiteSpace(connectionString))
+                return null;
+            connector.Validate(connectionString);
+            return connector.Parse(connectionString);
+        }
+
+        private string Unprotect(string protectedValue)
+        {
+            try
+            {
+                return _protector.Unprotect(protectedValue);
+            }
+            catch (System.Security.Cryptography.CryptographicException)
+            {
+                throw new InvalidOperationException(
+                    "The saved login can no longer be decrypted (encryption keys changed). Edit the source and enter the password again.");
+            }
+        }
+
+        private static string NormalizeMode(string? requested, DataSourceDbType dbType)
+        {
+            if (dbType == DataSourceDbType.Internal)
+                return ConnectorModes.DirectTls;
+
+            var mode = string.IsNullOrWhiteSpace(requested) ? ConnectorModes.DirectTls : requested.Trim();
+
+            var supported = ConnectorModes.Supported.FirstOrDefault(m => m.Equals(mode, StringComparison.OrdinalIgnoreCase));
+            if (supported != null)
+                return supported;
+
+            if (ConnectorModes.Reserved.Any(m => m.Equals(mode, StringComparison.OrdinalIgnoreCase)))
+                throw new ArgumentException($"Connection mode '{mode}' is not available yet. Use Direct DB for now.");
+
+            throw new ArgumentException($"Unknown connection mode '{mode}'.");
+        }
+
+        private static string? FirstNonBlank(params string?[] values) =>
+            values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
 
         private static DataSourceResponse MapToResponse(DataSourceConfig item)
         {
@@ -288,7 +481,15 @@ namespace PrivacyGuard.Services
                 !string.IsNullOrWhiteSpace(item.EncryptedExecutionConnStr),
                 item.LastHealthStatus,
                 item.LastCheckedAtUtc,
-                item.CreatedAtUtc);
+                item.CreatedAtUtc,
+                item.Host,
+                item.Port,
+                item.DatabaseName,
+                item.DiscoveryUsername,
+                item.ExecutionUsername,
+                item.TrustServerCertificate,
+                item.ServerVersion,
+                item.DiscoveryLoginCanWrite);
         }
     }
 }

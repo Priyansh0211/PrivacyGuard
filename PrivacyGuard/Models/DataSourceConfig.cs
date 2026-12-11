@@ -23,6 +23,31 @@ namespace PrivacyGuard.Models
         public string? EncryptedDiscoveryConnStr { get; set; }
         public string? EncryptedExecutionConnStr { get; set; }
 
+        // ---- Direct DB target (non-secret, shown in the UI). Passwords live only inside the
+        // encrypted connection strings above and are never returned by the API.
+        [MaxLength(255)]
+        public string? Host { get; set; }
+
+        public int? Port { get; set; }
+
+        [MaxLength(128)]
+        public string? DatabaseName { get; set; }
+
+        [MaxLength(128)]
+        public string? DiscoveryUsername { get; set; }
+
+        [MaxLength(128)]
+        public string? ExecutionUsername { get; set; }
+
+        /// <summary>TLS is always required; this only skips certificate-chain validation (self-signed servers).</summary>
+        public bool TrustServerCertificate { get; set; } = false;
+
+        [MaxLength(100)]
+        public string? ServerVersion { get; set; }
+
+        /// <summary>Result of the last test: true means the discovery login can change data (should be read-only).</summary>
+        public bool? DiscoveryLoginCanWrite { get; set; }
+
         [MaxLength(40)]
         public string LastHealthStatus { get; set; } = "Unknown";
 
