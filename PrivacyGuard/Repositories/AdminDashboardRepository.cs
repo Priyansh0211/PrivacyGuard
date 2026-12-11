@@ -26,8 +26,8 @@ namespace PrivacyGuard.Repositories
             // 1. Basic Counts
             var totalUsers = await _dbContext.Users.CountAsync(u => u.OrganizationId == organizationId);
 
-            // PERMANENT FIX: Ab hum child table (ConsentDetails) mein check kar rahe hain 
-            // ki kisi bhi granular purpose ka status "Granted" hai ya nahi.
+            // PERMANENT FIX: Child table (ConsentDetails) mein check kar rahe hain 
+            // ki kisi bhi granular purpose ka status "Withdrawn" ke alawa hai ya nahi.
             var activeConsents = await _dbContext.ConsentRecords.CountAsync(c =>
                 c.OrganizationId == organizationId &&
                 c.ConsentDetails.Any(d => d.Status != "Withdrawn"));
@@ -82,16 +82,38 @@ namespace PrivacyGuard.Repositories
                 })
                 .ToListAsync();
 
-            // 5. Calculate Compliance Health Score (Smart Algorithm)
-            // SYNTAX FIX: Yahan math operators gayab the, unhe add kar diya hai
-            int healthScore = 100 - (pendingRequestsCount * 1) - (slaRiskRequestsCount * 5) - (totalBreaches * 10);
+            // 5. Calculate Compliance Health Score (DEF-22 / ADM-01, 03 Fix)
+            var totalNotices = await _dbContext.Notices.CountAsync(n => n.OrganizationId == organizationId);
+            var totalConsents = await _dbContext.ConsentRecords.CountAsync(c => c.OrganizationId == organizationId);
+            var totalAllRequests = await _dbContext.PrivacyRequests.CountAsync(p => p.OrganizationId == organizationId);
+            var totalCampaigns = await _dbContext.Campaigns.CountAsync(c => c.OrganizationId == organizationId);
 
-            if (healthScore < 0) healthScore = 0;
-            if (healthScore > 100) healthScore = 100;
+            bool hasComplianceData = totalNotices > 0
+                                     || totalConsents > 0
+                                     || totalAllRequests > 0
+                                     || totalBreaches > 0
+                                     || totalCampaigns > 0;
+
+            int? healthScore = null;
+            string standingLabel = "N/A";
+
+            if (hasComplianceData)
+            {
+                int calculatedScore = 100 - (pendingRequestsCount * 1) - (slaRiskRequestsCount * 5) - (totalBreaches * 10);
+                healthScore = Math.Clamp(calculatedScore, 0, 100);
+
+                standingLabel = healthScore switch
+                {
+                    >= 80 => "Good Standing",
+                    >= 50 => "Needs Attention",
+                    _ => "At Risk"
+                };
+            }
 
             return new AdminDashboardDto
             {
                 ComplianceHealthScore = healthScore,
+                StandingLabel = standingLabel,
                 TotalUsers = totalUsers,
                 ActiveConsents = activeConsents,
                 PendingRequests = pendingRequestsCount,
