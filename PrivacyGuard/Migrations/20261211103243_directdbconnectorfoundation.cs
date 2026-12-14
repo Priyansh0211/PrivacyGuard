@@ -65,18 +65,28 @@ namespace PrivacyGuard.Migrations
                 type: "bit",
                 nullable: true);
 
-            migrationBuilder.CreateIndex(
-                name: "IX_DataPrincipals_OrganizationId",
-                table: "DataPrincipals",
-                column: "OrganizationId");
+            migrationBuilder.Sql(@"
+                IF NOT EXISTS (
+                    SELECT 1 FROM sys.indexes
+                    WHERE name = N'IX_DataPrincipals_OrganizationId'
+                      AND object_id = OBJECT_ID(N'[dbo].[DataPrincipals]')
+                )
+                BEGIN
+                    CREATE INDEX [IX_DataPrincipals_OrganizationId] ON [dbo].[DataPrincipals] ([OrganizationId]);
+                END");
 
-            migrationBuilder.AddForeignKey(
-                name: "FK_DataPrincipals_Organizations_OrganizationId",
-                table: "DataPrincipals",
-                column: "OrganizationId",
-                principalTable: "Organizations",
-                principalColumn: "OrganizationId",
-                onDelete: ReferentialAction.Restrict);
+            migrationBuilder.Sql(@"
+                IF NOT EXISTS (
+                    SELECT 1 FROM sys.foreign_keys
+                    WHERE name = N'FK_DataPrincipals_Organizations_OrganizationId'
+                      AND parent_object_id = OBJECT_ID(N'[dbo].[DataPrincipals]')
+                )
+                BEGIN
+                    ALTER TABLE [dbo].[DataPrincipals]
+                    ADD CONSTRAINT [FK_DataPrincipals_Organizations_OrganizationId]
+                    FOREIGN KEY ([OrganizationId]) REFERENCES [dbo].[Organizations] ([OrganizationId])
+                    ON DELETE NO ACTION;
+                END");
         }
 
         /// <inheritdoc />
