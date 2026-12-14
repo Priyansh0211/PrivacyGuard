@@ -295,6 +295,8 @@ using (var scope = app.Services.CreateScope())
         PrivacyGuard.Data.DataSeeder.Initialize(context);
         PrivacyGuard.Data.DataSeeder.HashLegacyPasswords(context);
         PrivacyGuard.Data.DataSeeder.EnsureConnectorPermissions(context);
+        DataSeeder.EnsureConnectorPermissions(context);
+        DataSeeder.EnsureConsentPublicPermissions(context);
 
     }
     catch (Exception ex)

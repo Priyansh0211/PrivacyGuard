@@ -381,5 +381,60 @@ namespace PrivacyGuard.Data
 
             context.SaveChanges();
         }
+
+        public static void EnsureConsentPublicPermissions(ApplicationDbContext context)
+        {
+            var wanted = new List<Permission>
+    {
+        new() { ModuleName = "Consent Management", ActionName = "Read Own Consents",        SystemName = "Consent.ReadPublic" },
+        new() { ModuleName = "Consent Management", ActionName = "Give or Withdraw Consent", SystemName = "Consent.CreatePublic" }
+    };
+
+            var wantedNames = wanted.Select(w => w.SystemName).ToList();
+            var existing = context.Permissions
+                .Where(p => wantedNames.Contains(p.SystemName))
+                .Select(p => p.SystemName)
+                .ToHashSet();
+
+            var toAdd = wanted.Where(w => !existing.Contains(w.SystemName)).ToList();
+            if (toAdd.Count > 0)
+            {
+                context.Permissions.AddRange(toAdd);
+                context.SaveChanges();
+            }
+
+            var permIds = context.Permissions
+                .Where(p => wantedNames.Contains(p.SystemName))
+                .Select(p => p.Id)
+                .ToList();
+
+            if (permIds.Count == 0) return;
+
+            // Har organization ke DataPrincipal (aur SuperAdmin / SystemAdmin) roles ko map karo
+            var targetRoleIds = context.Roles
+                .Where(r => r.Name == "DataPrincipal" || r.Name == "SuperAdmin" || r.Name == "SystemAdmin")
+                .Select(r => r.Id)
+                .ToList();
+
+            foreach (var roleId in targetRoleIds)
+            {
+                var have = context.RolePermissions
+                    .Where(rp => rp.RoleId == roleId && permIds.Contains(rp.PermissionId))
+                    .Select(rp => rp.PermissionId)
+                    .ToHashSet();
+
+                foreach (var pid in permIds.Where(id => !have.Contains(id)))
+                {
+                    context.RolePermissions.Add(new RolePermission
+                    {
+                        Id = Guid.NewGuid(),
+                        RoleId = roleId,
+                        PermissionId = pid
+                    });
+                }
+            }
+
+            context.SaveChanges();
+        }
     }
 }

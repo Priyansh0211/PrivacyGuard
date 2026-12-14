@@ -90,7 +90,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpGet("checkbox-list")]
-       
+        [HasPermission("NoticeTemplates.View")]
         public async Task<IActionResult> GetPurposesForCheckboxes()
         {
             var orgIdStr = User.FindFirstValue("OrganizationId");
