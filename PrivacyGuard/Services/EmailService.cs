@@ -123,7 +123,7 @@ namespace PrivacyGuard.Services
             }
             catch (SmtpCommandException ex) when (ex.Message.Contains("5.4.5"))
             {
-                // Dev/Testing fallback: Gmail daily quota full hone par OTP console par dikhao
+                
                 Console.WriteLine($"[DEV FALLBACK - SMTP LIMIT] To: {toEmail} | OTP: {otp}");
             }
         }
