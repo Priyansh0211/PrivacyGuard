@@ -4,8 +4,12 @@ namespace PrivacyGuard.Interfaces.Services
 {
     public interface IColumnSuggestionService
     {
-        /// <summary>Builds or refreshes suggestions for every in-scope table of one source. Keeps accepted/rejected ones.</summary>
-        Task<GenerateSuggestionsResult> GenerateAsync(Guid organizationId, Guid dataSourceId, bool sampleValues, CancellationToken cancellationToken = default);
+        /// <summary>
+        /// Builds or refreshes suggestions for every in-scope table of one source. Keeps accepted/rejected ones.
+        /// keepSampledScores (used by the Step 5 background sync, which never samples): a suggestion that was scored
+        /// from sampled values keeps that score while its data type is unchanged, and a table's guessed lookup key stays.
+        /// </summary>
+        Task<GenerateSuggestionsResult> GenerateAsync(Guid organizationId, Guid dataSourceId, bool sampleValues, CancellationToken cancellationToken = default, bool keepSampledScores = false);
 
         Task<ColumnSuggestionListResponse> GetAsync(Guid organizationId, ColumnSuggestionQuery query, CancellationToken cancellationToken = default);
 
