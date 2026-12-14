@@ -489,7 +489,8 @@ namespace PrivacyGuard.Services
                 item.ExecutionUsername,
                 item.TrustServerCertificate,
                 item.ServerVersion,
-                item.DiscoveryLoginCanWrite);
+                item.DiscoveryLoginCanWrite,
+                item.LastInventoryScanAtUtc);
         }
     }
 }

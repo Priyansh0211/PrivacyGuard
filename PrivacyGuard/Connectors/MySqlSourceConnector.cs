@@ -128,6 +128,83 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION;";
             return results;
         }
 
+        public async Task<List<SourceTable>> GetTablesAsync(string connectionString, CancellationToken cancellationToken)
+        {
+            await using var conn = new MySqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+
+            // TABLE_ROWS is an estimate for InnoDB, which is what we want (no table scan).
+            const string sql = @"
+SELECT TABLE_SCHEMA, TABLE_NAME,
+       CASE TABLE_TYPE WHEN 'VIEW' THEN 'View' ELSE 'Table' END,
+       TABLE_ROWS
+FROM information_schema.TABLES
+WHERE TABLE_SCHEMA = DATABASE()
+ORDER BY TABLE_NAME;";
+
+            await using var cmd = new MySqlCommand(sql, conn) { CommandTimeout = 60 };
+            var results = new List<SourceTable>();
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                results.Add(new SourceTable(
+                    ConnectorText.Str(reader.GetValue(0)),
+                    ConnectorText.Str(reader.GetValue(1)),
+                    ConnectorText.Str(reader.GetValue(2)),
+                    ConnectorText.ToRowCount(reader.GetValue(3))));
+            }
+            return results;
+        }
+
+        public async Task<List<SourceForeignKey>> GetForeignKeysAsync(string connectionString, CancellationToken cancellationToken)
+        {
+            await using var conn = new MySqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+
+            const string sql = @"
+SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME,
+       REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME
+FROM information_schema.KEY_COLUMN_USAGE
+WHERE TABLE_SCHEMA = DATABASE()
+  AND REFERENCED_TABLE_NAME IS NOT NULL;";
+
+            await using var cmd = new MySqlCommand(sql, conn) { CommandTimeout = 60 };
+            var results = new List<SourceForeignKey>();
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                results.Add(new SourceForeignKey(
+                    ConnectorText.Str(reader.GetValue(0)), ConnectorText.Str(reader.GetValue(1)), ConnectorText.Str(reader.GetValue(2)),
+                    ConnectorText.Str(reader.GetValue(3)), ConnectorText.Str(reader.GetValue(4)), ConnectorText.Str(reader.GetValue(5))));
+            }
+            return results;
+        }
+
+        public async Task<Dictionary<string, List<string?>>> SampleValuesAsync(
+            string connectionString,
+            string schemaName,
+            string tableName,
+            IReadOnlyList<string> columnNames,
+            int maxRows,
+            CancellationToken cancellationToken)
+        {
+            if (columnNames.Count == 0)
+                return new Dictionary<string, List<string?>>(StringComparer.OrdinalIgnoreCase);
+
+            await using var conn = new MySqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+
+            // Identifiers come from this source's metadata and are quoted; the row limit is a parameter.
+            var sql = $"SELECT {string.Join(", ", columnNames.Select(Quote))} FROM {Quote(schemaName)}.{Quote(tableName)} LIMIT @maxRows;";
+            await using var cmd = new MySqlCommand(sql, conn) { CommandTimeout = 15 };
+            cmd.Parameters.AddWithValue("@maxRows", Math.Clamp(maxRows, 1, 1000));
+
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            return await ConnectorText.ReadSampleAsync(reader, columnNames, cancellationToken);
+        }
+
+        private static string Quote(string name) => "`" + name.Replace("`", "``") + "`";
+
         public string DescribeFailure(Exception exception) => exception switch
         {
             MySqlException { ErrorCode: MySqlErrorCode.AccessDenied } => "Login failed. Check the username and password.",

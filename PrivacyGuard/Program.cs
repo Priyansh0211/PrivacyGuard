@@ -207,6 +207,8 @@ builder.Services.AddScoped<IDataSourceService, DataSourceService>();
 
 builder.Services.AddScoped<ISchemaFieldMappingRepository, SchemaFieldMappingRepository>();
 builder.Services.AddScoped<ISchemaFieldMappingService, SchemaFieldMappingService>();
+builder.Services.AddScoped<ITableInventoryService, TableInventoryService>();
+builder.Services.AddScoped<IColumnSuggestionService, ColumnSuggestionService>();
 
 builder.Services.AddScoped<IPrincipalIdentityMapRepository, PrincipalIdentityMapRepository>();
 builder.Services.AddScoped<IPrincipalIdentityMapService, PrincipalIdentityMapService>();

@@ -24,6 +24,22 @@ namespace PrivacyGuard.Connectors
         string DataType,
         bool IsNullable);
 
+    /// <summary>A table or view with an approximate row count from the engine's statistics (never COUNT(*)).</summary>
+    public sealed record SourceTable(
+        string SchemaName,
+        string TableName,
+        string ObjectType,
+        long? ApproxRowCount);
+
+    /// <summary>One column pair of a foreign key: Schema.Table.Column references RefSchema.RefTable.RefColumn.</summary>
+    public sealed record SourceForeignKey(
+        string SchemaName,
+        string TableName,
+        string ColumnName,
+        string RefSchemaName,
+        string RefTableName,
+        string RefColumnName);
+
     /// <summary>
     /// One implementation per database engine. Everything engine-specific (connection string
     /// format, TLS rules, metadata queries, error codes) stays inside the connector, so the
@@ -51,6 +67,25 @@ namespace PrivacyGuard.Connectors
             string connectionString,
             string? schemaFilter,
             string? tableFilter,
+            CancellationToken cancellationToken);
+
+        /// <summary>Tables and views, metadata only.</summary>
+        Task<List<SourceTable>> GetTablesAsync(string connectionString, CancellationToken cancellationToken);
+
+        /// <summary>Foreign keys between tables, metadata only.</summary>
+        Task<List<SourceForeignKey>> GetForeignKeysAsync(string connectionString, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Reads up to maxRows values of the given columns (Step 3 pattern checks). The caller
+        /// keeps the values in memory for one call and stores only match ratios. Column and table
+        /// names must come from this source's own metadata; they are quoted here as identifiers.
+        /// </summary>
+        Task<Dictionary<string, List<string?>>> SampleValuesAsync(
+            string connectionString,
+            string schemaName,
+            string tableName,
+            IReadOnlyList<string> columnNames,
+            int maxRows,
             CancellationToken cancellationToken);
 
         /// <summary>Turns a driver exception into a message that is safe to show (no host, user or SQL text).</summary>
@@ -83,9 +118,50 @@ namespace PrivacyGuard.Connectors
 
     internal static class ConnectorText
     {
-        public static string Str(object? value) => value is null or DBNull ? string.Empty : Convert.ToString(value) ?? string.Empty;
+        public static string Str(object? value) =>
+            value is null or DBNull ? string.Empty : Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+
+        /// <summary>One sampled value as text; long values are cut (pattern checks ignore anything over 100 characters).</summary>
+        public static string? SampleText(object? value)
+        {
+            if (value is null or DBNull or byte[]) return null;
+            var s = value is DateTime dt
+                ? dt.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+                : Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
+            return s is { Length: > 101 } ? s[..101] : s;
+        }
+
+        public static async Task<Dictionary<string, List<string?>>> ReadSampleAsync(
+            System.Data.Common.DbDataReader reader, IReadOnlyList<string> columnNames, CancellationToken cancellationToken)
+        {
+            var result = columnNames.ToDictionary(c => c, _ => new List<string?>(), StringComparer.OrdinalIgnoreCase);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                for (var i = 0; i < columnNames.Count; i++)
+                {
+                    object? value;
+                    try
+                    {
+                        value = reader.GetValue(i);
+                    }
+                    catch (Exception)
+                    {
+                        value = null; // a type the driver cannot read as an object (rare); skip it
+                    }
+                    result[columnNames[i]].Add(SampleText(value));
+                }
+            }
+            return result;
+        }
 
         public static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+        public static long? ToRowCount(object? value)
+        {
+            if (value is null or DBNull) return null;
+            var n = Convert.ToDouble(value);
+            return n < 0 ? null : (long)n; // PostgreSQL reports -1 for tables never analysed
+        }
 
         public static string ShortVersion(string version)
         {
