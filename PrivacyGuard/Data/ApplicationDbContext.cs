@@ -151,6 +151,7 @@ namespace PrivacyGuard.Data
         public DbSet<SchemaFieldMapping> SchemaFieldMappings { get; set; }
         public DbSet<TableScope> TableScopes { get; set; }
         public DbSet<ColumnSuggestion> ColumnSuggestions { get; set; }
+        public DbSet<MappingVersion> MappingVersions { get; set; }
         public DbSet<PrincipalIdentityMap> PrincipalIdentityMaps { get; set; }
         public DbSet<LegalHoldRecord> LegalHoldRecords { get; set; }
         public DbSet<ComplianceJob> ComplianceJobs { get; set; }
@@ -283,6 +284,33 @@ namespace PrivacyGuard.Data
                 .HasForeignKey(s => s.TableScopeId)
                 .OnDelete(DeleteBehavior.Cascade);
 
+            // Step 4: mapping versions. Numbers are unique per source; at most one Approved and one
+            // PendingApproval version per source (Status 1 = Approved, 0 = PendingApproval).
+            modelBuilder.Entity<MappingVersion>()
+                .HasIndex(v => new { v.DataSourceId, v.VersionNumber })
+                .IsUnique();
+
+            modelBuilder.Entity<MappingVersion>()
+                .HasIndex(v => new { v.OrganizationId, v.DataSourceId, v.Status });
+
+            // Named indexes: two indexes on the same column need their own names in EF Core.
+            modelBuilder.Entity<MappingVersion>()
+                .HasIndex(v => v.DataSourceId, "IX_MappingVersions_OneApprovedPerSource")
+                .HasFilter("[Status] = 1")
+                .IsUnique();
+
+            modelBuilder.Entity<MappingVersion>()
+                .HasIndex(v => v.DataSourceId, "IX_MappingVersions_OnePendingPerSource")
+                .HasFilter("[Status] = 0")
+                .IsUnique();
+
+            // Approval history must outlive any change to the source, so no cascade.
+            modelBuilder.Entity<MappingVersion>()
+                .HasOne(v => v.DataSource)
+                .WithMany()
+                .HasForeignKey(v => v.DataSourceId)
+                .OnDelete(DeleteBehavior.Restrict);
+
             modelBuilder.Entity<SchemaFieldMapping>()
                 .HasIndex(m => new { m.DataSourceId, m.SchemaName, m.TableName, m.ColumnName })
                 .IsUnique();
@@ -362,6 +390,10 @@ namespace PrivacyGuard.Data
         private static object? SanitizeAuditValue(string entityName, string propertyName, object? value)
         {
             if (value == null) return null;
+
+            // The snapshot is large and fully described by SnapshotHash, so the audit trail keeps only the hash.
+            if (entityName == nameof(MappingVersion) && propertyName == nameof(MappingVersion.SnapshotJson))
+                return "(mapping snapshot: see SnapshotHash)";
 
             if ((entityName is nameof(User) or nameof(DataPrincipal) or nameof(PrincipalIdentifier) or nameof(PrincipalIdentityMap) or nameof(DataSourceConfig)) &&
                 SensitiveAuditProperties.Contains(propertyName))
@@ -443,6 +475,7 @@ namespace PrivacyGuard.Data
                         SchemaFieldMapping mapEntity => mapEntity.OrganizationId,
                         TableScope scopeEntity => scopeEntity.OrganizationId,
                         ColumnSuggestion suggestionEntity => suggestionEntity.OrganizationId,
+                        MappingVersion versionEntity => versionEntity.OrganizationId,
                         PrincipalIdentityMap idMapEntity => idMapEntity.OrganizationId,
                         LegalHoldRecord holdEntity => holdEntity.OrganizationId,
                         ComplianceJob jobEntity => jobEntity.OrganizationId,
