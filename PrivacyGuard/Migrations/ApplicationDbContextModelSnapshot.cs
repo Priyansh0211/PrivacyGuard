@@ -541,6 +541,9 @@ namespace PrivacyGuard.Migrations
                     b.Property<DateTime?>("LastAttemptAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<Guid?>("MappingVersionId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<int>("MatchedRows")
                         .HasColumnType("int");
 
@@ -1393,6 +1396,97 @@ namespace PrivacyGuard.Migrations
                     b.HasIndex("OrganizationId", "DataPrincipalId", "IsActive");
 
                     b.ToTable("LegalHoldRecords");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.MappingVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ChangeSummaryJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("DataSourceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("DecidedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("DecidedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("DecisionNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("ExemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("MappingCount")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("SensitiveCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("SnapshotHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("SnapshotJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<string>("SubmitNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime>("SubmittedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("SubmittedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("SupersededAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("TableCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("int");
+
+                    b.Property<string>("WarningsJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DataSourceId", "VersionNumber")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId", "DataSourceId", "Status");
+
+                    b.HasIndex(new[] { "DataSourceId" }, "IX_MappingVersions_OneApprovedPerSource")
+                        .IsUnique()
+                        .HasFilter("[Status] = 1");
+
+                    b.HasIndex(new[] { "DataSourceId" }, "IX_MappingVersions_OnePendingPerSource")
+                        .IsUnique()
+                        .HasFilter("[Status] = 0");
+
+                    b.ToTable("MappingVersions");
                 });
 
             modelBuilder.Entity("PrivacyGuard.Models.Notice", b =>
@@ -2450,6 +2544,17 @@ namespace PrivacyGuard.Migrations
                     b.Navigation("Sender");
 
                     b.Navigation("SenderDataPrincipal");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.MappingVersion", b =>
+                {
+                    b.HasOne("PrivacyGuard.Models.DataSourceConfig", "DataSource")
+                        .WithMany()
+                        .HasForeignKey("DataSourceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("DataSource");
                 });
 
             modelBuilder.Entity("PrivacyGuard.Models.Notice", b =>

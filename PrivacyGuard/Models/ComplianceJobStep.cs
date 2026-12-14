@@ -19,6 +19,12 @@ namespace PrivacyGuard.Models
 
         public ComplianceStepStatus Status { get; set; } = ComplianceStepStatus.Pending;
 
+        /// <summary>
+        /// The DPO-approved mapping version this step was planned on at dry run (Step 4).
+        /// Null for internal sources and for steps made before Step 4.
+        /// </summary>
+        public Guid? MappingVersionId { get; set; }
+
         public int EstimatedRows { get; set; } = 0;
         public int MatchedRows { get; set; } = 0;
         public int AffectedRows { get; set; } = 0;

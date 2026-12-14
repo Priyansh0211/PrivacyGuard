@@ -41,12 +41,14 @@ namespace PrivacyGuard.Services
         private readonly int _chunkSize;
         private readonly int _commandTimeoutSeconds;
         private readonly ConnectorNetworkGuard _networkGuard;
+        private readonly IMappingVersionService _mappingVersions;
 
         public ComplianceJobService(IComplianceJobRepository jobRepository,ILegalHoldService legalHoldService,ApplicationDbContext context,
             IDataProtectionProvider dataProtectionProvider,IConfiguration configuration, ILogger<ComplianceJobService> logger,
-            ConnectorNetworkGuard networkGuard)
+            ConnectorNetworkGuard networkGuard, IMappingVersionService mappingVersions)
         {
             _networkGuard = networkGuard;
+            _mappingVersions = mappingVersions;
             _jobRepository = jobRepository;
             _legalHoldService = legalHoldService;
             _context = context;
@@ -110,10 +112,37 @@ namespace PrivacyGuard.Services
             var steps = new List<ComplianceJobStep>();
             var dryRunDetails = new List<object>();
             var anyBlockedByLegalHold = false;
+            var anyBlockedByMapping = false;
 
             foreach (var ds in dataSources)
             {
-                var dsMappings = mappings.Where(m => m.DataSourceId == ds.Id).ToList();
+                // Step 4: external sources are planned on the DPO-approved mapping version, not on live mappings.
+                List<SchemaFieldMapping> dsMappings;
+                Guid? mappingVersionId = null;
+                int? mappingVersionNumber = null;
+                string? mappingGateMessage = null;
+
+                if (_mappingVersions.IsApprovalRequired(ds.DbType))
+                {
+                    var approvedSet = await _mappingVersions.GetApprovedMappingsAsync(organizationId, ds.Id, cancellationToken);
+                    if (approvedSet == null)
+                    {
+                        dsMappings = new List<SchemaFieldMapping>();
+                        mappingGateMessage = "Blocked: this data source has no DPO-approved mapping version. Submit the mappings for approval first.";
+                        anyBlockedByMapping = true;
+                    }
+                    else
+                    {
+                        dsMappings = approvedSet.Mappings;
+                        mappingVersionId = approvedSet.VersionId;
+                        mappingVersionNumber = approvedSet.VersionNumber;
+                    }
+                }
+                else
+                {
+                    dsMappings = mappings.Where(m => m.DataSourceId == ds.Id).ToList();
+                }
+
                 var eligibleMappings = dsMappings.Where(m => !m.IsExemptFromErasure).ToList();
                 var exemptCount = dsMappings.Count - eligibleMappings.Count;
 
@@ -134,9 +163,10 @@ namespace PrivacyGuard.Services
                 {
                     OrganizationId = organizationId,
                     DataSourceId = ds.Id,
-                    Status = onHold ? ComplianceStepStatus.Blocked : ComplianceStepStatus.Pending,
+                    Status = onHold || mappingGateMessage != null ? ComplianceStepStatus.Blocked : ComplianceStepStatus.Pending,
+                    MappingVersionId = mappingVersionId,
                     EstimatedRows = estimatedRows,
-                    ErrorSanitized = onHold ? "Blocked due to active legal hold." : null
+                    ErrorSanitized = onHold ? "Blocked due to active legal hold." : mappingGateMessage
                 });
 
                 dryRunDetails.Add(new
@@ -144,13 +174,15 @@ namespace PrivacyGuard.Services
                     dataSourceId = ds.Id,
                     sourceName = ds.SourceName,
                     onLegalHold = onHold,
+                    mappingVersion = mappingVersionNumber,
+                    blockedReason = onHold ? "Active legal hold." : mappingGateMessage,
                     eligibleColumns = eligibleMappings.Count,
                     exemptColumns = exemptCount,
                     estimatedRows
                 });
             }
 
-            var initialStatus = anyBlockedByLegalHold && steps.All(s => s.Status == ComplianceStepStatus.Blocked)
+            var initialStatus = (anyBlockedByLegalHold || anyBlockedByMapping) && steps.All(s => s.Status == ComplianceStepStatus.Blocked)
                 ? ComplianceJobStatus.Blocked
                 : ComplianceJobStatus.AwaitingApproval;
 
@@ -186,7 +218,7 @@ namespace PrivacyGuard.Services
                 return null;
 
             if (job.Status == ComplianceJobStatus.Blocked)
-                throw new InvalidOperationException("Cannot approve a job blocked by an active legal hold.");
+                throw new InvalidOperationException("Cannot approve a blocked job (active legal hold or no approved mapping version). See the step messages.");
 
             if (job.Status is ComplianceJobStatus.Completed or ComplianceJobStatus.Cancelled)
                 return MapToResponse(job);
@@ -324,7 +356,40 @@ namespace PrivacyGuard.Services
                         continue;
                     }
 
-                    var stepMappings = mappings.Where(m => m.DataSourceId == ds.Id).ToList();
+                    // Step 4: run on the approved mapping version the dry run was planned on. If a newer version
+                    // was approved since, stop and ask for a new dry run, so the DPO's latest decision
+                    // (for example a new retention exemption) is never skipped.
+                    List<SchemaFieldMapping> stepMappings;
+                    if (_mappingVersions.IsApprovalRequired(ds.DbType))
+                    {
+                        ApprovedMappingSet? approvedSet;
+                        try
+                        {
+                            approvedSet = await _mappingVersions.GetApprovedMappingsAsync(job.OrganizationId, ds.Id, cancellationToken);
+                        }
+                        catch (InvalidOperationException ex)
+                        {
+                            await FailStepAsync(step, "[permanent] " + ex.Message, cancellationToken);
+                            continue;
+                        }
+
+                        if (approvedSet == null || step.MappingVersionId != approvedSet.VersionId)
+                        {
+                            step.Status = ComplianceStepStatus.Blocked;
+                            step.ErrorSanitized = approvedSet == null
+                                ? "Blocked: this data source has no approved mapping version."
+                                : $"Blocked: the approved mapping version changed after the dry run (now v{approvedSet.VersionNumber}). Create a new dry run.";
+                            await _jobRepository.UpdateStepAsync(step, cancellationToken);
+                            continue;
+                        }
+
+                        stepMappings = approvedSet.Mappings.Where(m => !m.IsExemptFromErasure).ToList();
+                    }
+                    else
+                    {
+                        stepMappings = mappings.Where(m => m.DataSourceId == ds.Id).ToList();
+                    }
+
                     if (stepMappings.Count == 0)
                     {
                         step.Status = ComplianceStepStatus.Completed;
