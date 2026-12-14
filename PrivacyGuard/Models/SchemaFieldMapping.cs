@@ -38,6 +38,16 @@ namespace PrivacyGuard.Models
         public string? StatutoryRetentionBasis { get; set; }
 
         public bool IsExemptFromErasure { get; set; } = false;
+
+        // ---- Step 3: what this column holds, in Kavach's terms (null for mappings made by hand before Step 3) ----
+        public PersonalDataField? CanonicalField { get; set; }
+
+        public DataClassification? Classification { get; set; }
+
+        /// <summary>Confidence of the suggestion this mapping came from (0-99), if any.</summary>
+        public int? SuggestionConfidence { get; set; }
+
+        public Guid? CreatedFromSuggestionId { get; set; }
         public bool IsActive { get; set; } = true;
         public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 
