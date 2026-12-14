@@ -330,6 +330,7 @@ namespace PrivacyGuard.Data
                 new() { ModuleName = "Multi-DB Connector", ActionName = "View Data Sources",       SystemName = "DataSource.View" },
                 new() { ModuleName = "Multi-DB Connector", ActionName = "Manage Data Sources",     SystemName = "DataSource.Manage" },
                 new() { ModuleName = "Multi-DB Connector", ActionName = "Manage Schema Mappings",  SystemName = "Mapping.Manage" },
+                new() { ModuleName = "Multi-DB Connector", ActionName = "Approve Mapping Versions", SystemName = "Mapping.Approve" },
                 new() { ModuleName = "Multi-DB Connector", ActionName = "Manage Identity Links",   SystemName = "IdentityMap.Manage" },
                 new() { ModuleName = "Multi-DB Connector", ActionName = "View Compliance Jobs",    SystemName = "ComplianceJob.View" },
                 new() { ModuleName = "Multi-DB Connector", ActionName = "Run Compliance Jobs",     SystemName = "ComplianceJob.Run" },

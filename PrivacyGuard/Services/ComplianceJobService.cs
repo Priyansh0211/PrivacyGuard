@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using PrivacyGuard.Connectors;
 using PrivacyGuard.Data;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
@@ -39,10 +40,15 @@ namespace PrivacyGuard.Services
         private readonly byte[] _hmacKeyBytes;
         private readonly int _chunkSize;
         private readonly int _commandTimeoutSeconds;
+        private readonly ConnectorNetworkGuard _networkGuard;
+        private readonly IMappingVersionService _mappingVersions;
 
         public ComplianceJobService(IComplianceJobRepository jobRepository,ILegalHoldService legalHoldService,ApplicationDbContext context,
-            IDataProtectionProvider dataProtectionProvider,IConfiguration configuration, ILogger<ComplianceJobService> logger)
+            IDataProtectionProvider dataProtectionProvider,IConfiguration configuration, ILogger<ComplianceJobService> logger,
+            ConnectorNetworkGuard networkGuard, IMappingVersionService mappingVersions)
         {
+            _networkGuard = networkGuard;
+            _mappingVersions = mappingVersions;
             _jobRepository = jobRepository;
             _legalHoldService = legalHoldService;
             _context = context;
@@ -106,10 +112,37 @@ namespace PrivacyGuard.Services
             var steps = new List<ComplianceJobStep>();
             var dryRunDetails = new List<object>();
             var anyBlockedByLegalHold = false;
+            var anyBlockedByMapping = false;
 
             foreach (var ds in dataSources)
             {
-                var dsMappings = mappings.Where(m => m.DataSourceId == ds.Id).ToList();
+                // Step 4: external sources are planned on the DPO-approved mapping version, not on live mappings.
+                List<SchemaFieldMapping> dsMappings;
+                Guid? mappingVersionId = null;
+                int? mappingVersionNumber = null;
+                string? mappingGateMessage = null;
+
+                if (_mappingVersions.IsApprovalRequired(ds.DbType))
+                {
+                    var approvedSet = await _mappingVersions.GetApprovedMappingsAsync(organizationId, ds.Id, cancellationToken);
+                    if (approvedSet == null)
+                    {
+                        dsMappings = new List<SchemaFieldMapping>();
+                        mappingGateMessage = "Blocked: this data source has no DPO-approved mapping version. Submit the mappings for approval first.";
+                        anyBlockedByMapping = true;
+                    }
+                    else
+                    {
+                        dsMappings = approvedSet.Mappings;
+                        mappingVersionId = approvedSet.VersionId;
+                        mappingVersionNumber = approvedSet.VersionNumber;
+                    }
+                }
+                else
+                {
+                    dsMappings = mappings.Where(m => m.DataSourceId == ds.Id).ToList();
+                }
+
                 var eligibleMappings = dsMappings.Where(m => !m.IsExemptFromErasure).ToList();
                 var exemptCount = dsMappings.Count - eligibleMappings.Count;
 
@@ -130,9 +163,10 @@ namespace PrivacyGuard.Services
                 {
                     OrganizationId = organizationId,
                     DataSourceId = ds.Id,
-                    Status = onHold ? ComplianceStepStatus.Blocked : ComplianceStepStatus.Pending,
+                    Status = onHold || mappingGateMessage != null ? ComplianceStepStatus.Blocked : ComplianceStepStatus.Pending,
+                    MappingVersionId = mappingVersionId,
                     EstimatedRows = estimatedRows,
-                    ErrorSanitized = onHold ? "Blocked due to active legal hold." : null
+                    ErrorSanitized = onHold ? "Blocked due to active legal hold." : mappingGateMessage
                 });
 
                 dryRunDetails.Add(new
@@ -140,13 +174,15 @@ namespace PrivacyGuard.Services
                     dataSourceId = ds.Id,
                     sourceName = ds.SourceName,
                     onLegalHold = onHold,
+                    mappingVersion = mappingVersionNumber,
+                    blockedReason = onHold ? "Active legal hold." : mappingGateMessage,
                     eligibleColumns = eligibleMappings.Count,
                     exemptColumns = exemptCount,
                     estimatedRows
                 });
             }
 
-            var initialStatus = anyBlockedByLegalHold && steps.All(s => s.Status == ComplianceStepStatus.Blocked)
+            var initialStatus = (anyBlockedByLegalHold || anyBlockedByMapping) && steps.All(s => s.Status == ComplianceStepStatus.Blocked)
                 ? ComplianceJobStatus.Blocked
                 : ComplianceJobStatus.AwaitingApproval;
 
@@ -182,7 +218,7 @@ namespace PrivacyGuard.Services
                 return null;
 
             if (job.Status == ComplianceJobStatus.Blocked)
-                throw new InvalidOperationException("Cannot approve a job blocked by an active legal hold.");
+                throw new InvalidOperationException("Cannot approve a blocked job (active legal hold or no approved mapping version). See the step messages.");
 
             if (job.Status is ComplianceJobStatus.Completed or ComplianceJobStatus.Cancelled)
                 return MapToResponse(job);
@@ -320,7 +356,40 @@ namespace PrivacyGuard.Services
                         continue;
                     }
 
-                    var stepMappings = mappings.Where(m => m.DataSourceId == ds.Id).ToList();
+                    // Step 4: run on the approved mapping version the dry run was planned on. If a newer version
+                    // was approved since, stop and ask for a new dry run, so the DPO's latest decision
+                    // (for example a new retention exemption) is never skipped.
+                    List<SchemaFieldMapping> stepMappings;
+                    if (_mappingVersions.IsApprovalRequired(ds.DbType))
+                    {
+                        ApprovedMappingSet? approvedSet;
+                        try
+                        {
+                            approvedSet = await _mappingVersions.GetApprovedMappingsAsync(job.OrganizationId, ds.Id, cancellationToken);
+                        }
+                        catch (InvalidOperationException ex)
+                        {
+                            await FailStepAsync(step, "[permanent] " + ex.Message, cancellationToken);
+                            continue;
+                        }
+
+                        if (approvedSet == null || step.MappingVersionId != approvedSet.VersionId)
+                        {
+                            step.Status = ComplianceStepStatus.Blocked;
+                            step.ErrorSanitized = approvedSet == null
+                                ? "Blocked: this data source has no approved mapping version."
+                                : $"Blocked: the approved mapping version changed after the dry run (now v{approvedSet.VersionNumber}). Create a new dry run.";
+                            await _jobRepository.UpdateStepAsync(step, cancellationToken);
+                            continue;
+                        }
+
+                        stepMappings = approvedSet.Mappings.Where(m => !m.IsExemptFromErasure).ToList();
+                    }
+                    else
+                    {
+                        stepMappings = mappings.Where(m => m.DataSourceId == ds.Id).ToList();
+                    }
+
                     if (stepMappings.Count == 0)
                     {
                         step.Status = ComplianceStepStatus.Completed;
@@ -335,6 +404,15 @@ namespace PrivacyGuard.Services
                     if (ds.DbType == DataSourceDbType.Internal)
                     {
                         await ExecuteInternalPrincipalErasureAsync(job, step, stepMappings, cancellationToken);
+                    }
+                    else if (ds.DbType != DataSourceDbType.SqlServer)
+                    {
+                        // Discovery and mapping already work for MySQL/PostgreSQL; their erasure
+                        // executors come in a later step. Fail clearly instead of sending
+                        // SQL Server syntax to another engine.
+                        await FailStepAsync(step,
+                            $"[permanent] Erasure execution for {ds.DbType} sources is not available yet.",
+                            cancellationToken);
                     }
                     else
                     {
@@ -544,7 +622,8 @@ namespace PrivacyGuard.Services
                 }
 
                 var connStr = _connProtector.Unprotect(ds.EncryptedExecutionConnStr);
-                ValidateSqlConnectionString(connStr);
+                var host = ValidateSqlConnectionString(connStr);
+                await _networkGuard.EnsureAllowedAsync(host, cancellationToken);
 
                 var result = await SqlServerErasureExecutor.ExecuteAsync(
                     connStr,
@@ -612,7 +691,11 @@ namespace PrivacyGuard.Services
             step.Status == ComplianceStepStatus.Failed
             && step.ErrorSanitized != null
             && step.ErrorSanitized.StartsWith("[permanent]", StringComparison.Ordinal);
-        private static void ValidateSqlConnectionString(string connectionString)
+        /// <summary>
+        /// TLS / login policy checks. Returns the host so the caller can run the shared
+        /// ConnectorNetworkGuard (which honours Connectors:AllowPrivateNetworkTargets).
+        /// </summary>
+        private static string ValidateSqlConnectionString(string connectionString)
         {
             var builder = new SqlConnectionStringBuilder(connectionString);
             if (string.IsNullOrWhiteSpace(builder.DataSource) || string.IsNullOrWhiteSpace(builder.InitialCatalog))
@@ -620,27 +703,10 @@ namespace PrivacyGuard.Services
             if (builder.IntegratedSecurity || !string.IsNullOrWhiteSpace(builder.AttachDBFilename) || !builder.Encrypt)
                 throw new ArgumentException("Connection string violates TLS or security policy.");
 
-            var host = builder.DataSource.Split(',')[0].Split('\\')[0].Trim().Trim('[', ']');
-            if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("Localhost target is not permitted.");
-
-            if (IPAddress.TryParse(host, out var ip))
-            {
-                if (IPAddress.IsLoopback(ip) || ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal)
-                    throw new ArgumentException("Restricted IP address is not permitted.");
-
-                var bytes = ip.GetAddressBytes();
-                if (ip.AddressFamily == AddressFamily.InterNetwork && bytes.Length == 4)
-                {
-                    if (bytes[0] == 10 || bytes[0] == 127
-                        || (bytes[0] == 169 && bytes[1] == 254)
-                        || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
-                        || (bytes[0] == 192 && bytes[1] == 168))
-                    {
-                        throw new ArgumentException("Private or link-local IP is not permitted.");
-                    }
-                }
-            }
+            var dataSource = builder.DataSource;
+            if (dataSource.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase))
+                dataSource = dataSource[4..];
+            return dataSource.Split(',')[0].Split('\\')[0].Trim().Trim('[', ']');
         }
 
         private static ComplianceJobResponse MapToResponse(ComplianceJob job)

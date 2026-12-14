@@ -25,7 +25,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpGet("discover/{dataSourceId:guid}")]
-        [HasPermission("SchemaFieldMapping.Manage")]
+        [HasPermission("Mapping.Manage")] // was "SchemaFieldMapping.Manage", which is never seeded, so every call got 403
         public async Task<IActionResult> DiscoverColumns(Guid dataSourceId,[FromQuery] string? schema,[FromQuery] string? table,CancellationToken ct)
         {
             if (!TryGetOrganizationId(out var orgId))

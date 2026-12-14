@@ -342,6 +342,109 @@ namespace PrivacyGuard.Migrations
                     b.ToTable("CampaignResponses");
                 });
 
+            modelBuilder.Entity("PrivacyGuard.Models.ColumnSuggestion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("AcceptedMappingId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Classification")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ColumnName")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<int>("Confidence")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("DataSourceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("DataType")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime?>("DecidedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("DecidedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("IsMissing")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsNullable")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime>("LastGeneratedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<double?>("PatternMatchRatio")
+                        .HasColumnType("float");
+
+                    b.Property<string>("ReasonsJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("RejectionReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("SchemaName")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("SuggestedAction")
+                        .HasColumnType("int");
+
+                    b.Property<int>("SuggestedField")
+                        .HasColumnType("int");
+
+                    b.Property<int>("SuggestedMaskStrategy")
+                        .HasColumnType("int");
+
+                    b.Property<string>("TableName")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<Guid>("TableScopeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Tier")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TableScopeId");
+
+                    b.HasIndex("DataSourceId", "SchemaName", "TableName", "ColumnName")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId", "DataSourceId", "Status", "Tier");
+
+                    b.ToTable("ColumnSuggestions");
+                });
+
             modelBuilder.Entity("PrivacyGuard.Models.ComplianceJob", b =>
                 {
                     b.Property<Guid>("Id")
@@ -437,6 +540,9 @@ namespace PrivacyGuard.Migrations
 
                     b.Property<DateTime?>("LastAttemptAtUtc")
                         .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("MappingVersionId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<int>("MatchedRows")
                         .HasColumnType("int");
@@ -910,6 +1016,8 @@ namespace PrivacyGuard.Migrations
 
                     b.HasKey("DataPrincipalId");
 
+                    b.HasIndex("OrganizationId");
+
                     b.HasIndex("RoleId");
 
                     b.ToTable("DataPrincipals");
@@ -970,14 +1078,33 @@ namespace PrivacyGuard.Migrations
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("DatabaseName")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
                     b.Property<int>("DbType")
                         .HasColumnType("int");
+
+                    b.Property<bool?>("DiscoveryLoginCanWrite")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("DiscoveryUsername")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
 
                     b.Property<string>("EncryptedDiscoveryConnStr")
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("EncryptedExecutionConnStr")
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ExecutionUsername")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<string>("Host")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
@@ -990,16 +1117,29 @@ namespace PrivacyGuard.Migrations
                         .HasMaxLength(40)
                         .HasColumnType("nvarchar(40)");
 
+                    b.Property<DateTime?>("LastInventoryScanAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<Guid?>("OrgUnitId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int?>("Port")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ServerVersion")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
                     b.Property<string>("SourceName")
                         .IsRequired()
                         .HasMaxLength(120)
                         .HasColumnType("nvarchar(120)");
+
+                    b.Property<bool>("TrustServerCertificate")
+                        .HasColumnType("bit");
 
                     b.Property<DateTime?>("UpdatedAtUtc")
                         .HasColumnType("datetime2");
@@ -1256,6 +1396,97 @@ namespace PrivacyGuard.Migrations
                     b.HasIndex("OrganizationId", "DataPrincipalId", "IsActive");
 
                     b.ToTable("LegalHoldRecords");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.MappingVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ChangeSummaryJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("DataSourceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("DecidedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("DecidedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("DecisionNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("ExemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("MappingCount")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("SensitiveCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("SnapshotHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("SnapshotJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<string>("SubmitNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime>("SubmittedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("SubmittedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("SupersededAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("TableCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("int");
+
+                    b.Property<string>("WarningsJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DataSourceId", "VersionNumber")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId", "DataSourceId", "Status");
+
+                    b.HasIndex(new[] { "DataSourceId" }, "IX_MappingVersions_OneApprovedPerSource")
+                        .IsUnique()
+                        .HasFilter("[Status] = 1");
+
+                    b.HasIndex(new[] { "DataSourceId" }, "IX_MappingVersions_OnePendingPerSource")
+                        .IsUnique()
+                        .HasFilter("[Status] = 0");
+
+                    b.ToTable("MappingVersions");
                 });
 
             modelBuilder.Entity("PrivacyGuard.Models.Notice", b =>
@@ -1808,6 +2039,12 @@ namespace PrivacyGuard.Migrations
                     b.Property<int>("ActionOnErase")
                         .HasColumnType("int");
 
+                    b.Property<int?>("CanonicalField")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("Classification")
+                        .HasColumnType("int");
+
                     b.Property<string>("ColumnName")
                         .IsRequired()
                         .HasMaxLength(128)
@@ -1815,6 +2052,9 @@ namespace PrivacyGuard.Migrations
 
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("CreatedFromSuggestionId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid?>("DataInventoryId")
                         .HasColumnType("uniqueidentifier");
@@ -1853,6 +2093,9 @@ namespace PrivacyGuard.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<int?>("SuggestionConfidence")
+                        .HasColumnType("int");
+
                     b.Property<string>("TableName")
                         .IsRequired()
                         .HasMaxLength(128)
@@ -1866,6 +2109,104 @@ namespace PrivacyGuard.Migrations
                         .IsUnique();
 
                     b.ToTable("SchemaFieldMappings");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.TableScope", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long?>("ApproxRowCount")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("ColumnCount")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("DataSourceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("DecidedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("DecidedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Decision")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ExclusionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime>("FirstSeenAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsMissingInLatestScan")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsPossibleBackup")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime>("LastScannedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("LookupKeyColumn")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<bool>("LookupKeyConfirmed")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("NeedsReReview")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("ObjectType")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("PersonalColumnsJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ReasonsJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SchemaName")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<int>("Sensitivity")
+                        .HasColumnType("int");
+
+                    b.Property<int>("SuggestedCategory")
+                        .HasColumnType("int");
+
+                    b.Property<string>("TableName")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DataSourceId", "SchemaName", "TableName")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId", "DataSourceId", "Decision");
+
+                    b.ToTable("TableScopes");
                 });
 
             modelBuilder.Entity("PrivacyGuard.Models.User", b =>
@@ -2002,6 +2343,17 @@ namespace PrivacyGuard.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("PrivacyGuard.Models.ColumnSuggestion", b =>
+                {
+                    b.HasOne("PrivacyGuard.Models.TableScope", "TableScope")
+                        .WithMany()
+                        .HasForeignKey("TableScopeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("TableScope");
+                });
+
             modelBuilder.Entity("PrivacyGuard.Models.ComplianceJobStep", b =>
                 {
                     b.HasOne("PrivacyGuard.Models.ComplianceJob", "ComplianceJob")
@@ -2124,10 +2476,18 @@ namespace PrivacyGuard.Migrations
 
             modelBuilder.Entity("PrivacyGuard.Models.DataPrincipal", b =>
                 {
+                    b.HasOne("PrivacyGuard.Models.Organization", "Organization")
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("PrivacyGuard.Models.Role", "Role")
                         .WithMany()
                         .HasForeignKey("RoleId")
                         .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Organization");
 
                     b.Navigation("Role");
                 });
@@ -2184,6 +2544,17 @@ namespace PrivacyGuard.Migrations
                     b.Navigation("Sender");
 
                     b.Navigation("SenderDataPrincipal");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.MappingVersion", b =>
+                {
+                    b.HasOne("PrivacyGuard.Models.DataSourceConfig", "DataSource")
+                        .WithMany()
+                        .HasForeignKey("DataSourceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("DataSource");
                 });
 
             modelBuilder.Entity("PrivacyGuard.Models.Notice", b =>
@@ -2273,6 +2644,17 @@ namespace PrivacyGuard.Migrations
                         .WithMany("FieldMappings")
                         .HasForeignKey("DataSourceId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("DataSource");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.TableScope", b =>
+                {
+                    b.HasOne("PrivacyGuard.Models.DataSourceConfig", "DataSource")
+                        .WithMany()
+                        .HasForeignKey("DataSourceId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
                     b.Navigation("DataSource");

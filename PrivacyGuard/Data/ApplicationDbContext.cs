@@ -149,6 +149,9 @@ namespace PrivacyGuard.Data
         // Multi-DB Connector & DPDP Compliance Execution DbSets
         public DbSet<DataSourceConfig> DataSourceConfigs { get; set; }
         public DbSet<SchemaFieldMapping> SchemaFieldMappings { get; set; }
+        public DbSet<TableScope> TableScopes { get; set; }
+        public DbSet<ColumnSuggestion> ColumnSuggestions { get; set; }
+        public DbSet<MappingVersion> MappingVersions { get; set; }
         public DbSet<PrincipalIdentityMap> PrincipalIdentityMaps { get; set; }
         public DbSet<LegalHoldRecord> LegalHoldRecords { get; set; }
         public DbSet<ComplianceJob> ComplianceJobs { get; set; }
@@ -253,6 +256,61 @@ namespace PrivacyGuard.Data
             modelBuilder.Entity<SchemaFieldMapping>()
                 .HasIndex(m => new { m.OrganizationId, m.DataSourceId, m.IsActive });
 
+            // Step 2: table inventory. One row per table per source; decisions survive re-scans.
+            modelBuilder.Entity<TableScope>()
+                .HasIndex(t => new { t.DataSourceId, t.SchemaName, t.TableName })
+                .IsUnique();
+
+            modelBuilder.Entity<TableScope>()
+                .HasIndex(t => new { t.OrganizationId, t.DataSourceId, t.Decision });
+
+            modelBuilder.Entity<TableScope>()
+                .HasOne(t => t.DataSource)
+                .WithMany()
+                .HasForeignKey(t => t.DataSourceId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            // Step 3: column suggestions. One row per column per source.
+            modelBuilder.Entity<ColumnSuggestion>()
+                .HasIndex(s => new { s.DataSourceId, s.SchemaName, s.TableName, s.ColumnName })
+                .IsUnique();
+
+            modelBuilder.Entity<ColumnSuggestion>()
+                .HasIndex(s => new { s.OrganizationId, s.DataSourceId, s.Status, s.Tier });
+
+            modelBuilder.Entity<ColumnSuggestion>()
+                .HasOne(s => s.TableScope)
+                .WithMany()
+                .HasForeignKey(s => s.TableScopeId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            // Step 4: mapping versions. Numbers are unique per source; at most one Approved and one
+            // PendingApproval version per source (Status 1 = Approved, 0 = PendingApproval).
+            modelBuilder.Entity<MappingVersion>()
+                .HasIndex(v => new { v.DataSourceId, v.VersionNumber })
+                .IsUnique();
+
+            modelBuilder.Entity<MappingVersion>()
+                .HasIndex(v => new { v.OrganizationId, v.DataSourceId, v.Status });
+
+            // Named indexes: two indexes on the same column need their own names in EF Core.
+            modelBuilder.Entity<MappingVersion>()
+                .HasIndex(v => v.DataSourceId, "IX_MappingVersions_OneApprovedPerSource")
+                .HasFilter("[Status] = 1")
+                .IsUnique();
+
+            modelBuilder.Entity<MappingVersion>()
+                .HasIndex(v => v.DataSourceId, "IX_MappingVersions_OnePendingPerSource")
+                .HasFilter("[Status] = 0")
+                .IsUnique();
+
+            // Approval history must outlive any change to the source, so no cascade.
+            modelBuilder.Entity<MappingVersion>()
+                .HasOne(v => v.DataSource)
+                .WithMany()
+                .HasForeignKey(v => v.DataSourceId)
+                .OnDelete(DeleteBehavior.Restrict);
+
             modelBuilder.Entity<SchemaFieldMapping>()
                 .HasIndex(m => new { m.DataSourceId, m.SchemaName, m.TableName, m.ColumnName })
                 .IsUnique();
@@ -333,6 +391,10 @@ namespace PrivacyGuard.Data
         {
             if (value == null) return null;
 
+            // The snapshot is large and fully described by SnapshotHash, so the audit trail keeps only the hash.
+            if (entityName == nameof(MappingVersion) && propertyName == nameof(MappingVersion.SnapshotJson))
+                return "(mapping snapshot: see SnapshotHash)";
+
             if ((entityName is nameof(User) or nameof(DataPrincipal) or nameof(PrincipalIdentifier) or nameof(PrincipalIdentityMap) or nameof(DataSourceConfig)) &&
                 SensitiveAuditProperties.Contains(propertyName))
             {
@@ -375,6 +437,29 @@ namespace PrivacyGuard.Data
                     continue;
                 }
 
+                // Inventory scans and suggestion runs rewrite hundreds of rows (row counts, confidence,
+                // scan time). Only a person's decision belongs in the hash-chained audit trail:
+                // a table's scope or confirmed lookup key, and a suggestion's accept/reject.
+                if (entry.Entity is TableScope scopeRow &&
+                    (entry.State == EntityState.Added ||
+                     (entry.State == EntityState.Modified &&
+                      !entry.Properties.Any(property => property.IsModified &&
+                          (property.Metadata.Name is nameof(TableScope.Decision) or nameof(TableScope.ExclusionReason)
+                                                     or nameof(TableScope.LookupKeyConfirmed)
+                           || (property.Metadata.Name == nameof(TableScope.LookupKeyColumn) && scopeRow.LookupKeyConfirmed))))))
+                {
+                    continue;
+                }
+
+                if (entry.Entity is ColumnSuggestion &&
+                    (entry.State == EntityState.Added ||
+                     (entry.State == EntityState.Modified &&
+                      !entry.Properties.Any(property => property.IsModified &&
+                          property.Metadata.Name is nameof(ColumnSuggestion.Status) or nameof(ColumnSuggestion.RejectionReason)))))
+                {
+                    continue;
+                }
+
                 string entityName = entry.Entity.GetType().Name;
 
                 // Fallback OrganizationId from entity when running in background job without HTTP context
@@ -388,6 +473,9 @@ namespace PrivacyGuard.Data
                         RetentionPolicy rpEntity => rpEntity.OrganizationId,
                         DataSourceConfig dsEntity => dsEntity.OrganizationId,
                         SchemaFieldMapping mapEntity => mapEntity.OrganizationId,
+                        TableScope scopeEntity => scopeEntity.OrganizationId,
+                        ColumnSuggestion suggestionEntity => suggestionEntity.OrganizationId,
+                        MappingVersion versionEntity => versionEntity.OrganizationId,
                         PrincipalIdentityMap idMapEntity => idMapEntity.OrganizationId,
                         LegalHoldRecord holdEntity => holdEntity.OrganizationId,
                         ComplianceJob jobEntity => jobEntity.OrganizationId,

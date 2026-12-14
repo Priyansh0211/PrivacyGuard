@@ -52,7 +52,10 @@ namespace PrivacyGuard.Interfaces.Services
         string? StatutoryRetentionBasis,
         bool IsExemptFromErasure,
         bool IsActive,
-        DateTime CreatedAtUtc);
+        DateTime CreatedAtUtc,
+        PersonalDataField? CanonicalField = null,
+        DataClassification? Classification = null,
+        int? SuggestionConfidence = null);
 
     public interface ISchemaFieldMappingService
     {
