@@ -334,7 +334,10 @@ namespace PrivacyGuard.Services
                 m.StatutoryRetentionBasis,
                 m.IsExemptFromErasure,
                 m.IsActive,
-                m.CreatedAtUtc);
+                m.CreatedAtUtc,
+                m.CanonicalField,
+                m.Classification,
+                m.SuggestionConfidence);
         }
     }
 }

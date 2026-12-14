@@ -60,7 +60,8 @@ namespace PrivacyGuard.Interfaces.Services
         string? ExecutionUsername,
         bool TrustServerCertificate,
         string? ServerVersion,
-        bool? DiscoveryLoginCanWrite);
+        bool? DiscoveryLoginCanWrite,
+        DateTime? LastInventoryScanAtUtc);
 
     public record ConnectionHealthResult(
         Guid DataSourceId,

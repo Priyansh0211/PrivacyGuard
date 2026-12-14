@@ -130,6 +130,96 @@ ORDER BY table_schema, table_name, ordinal_position;";
             return results;
         }
 
+        public async Task<List<SourceTable>> GetTablesAsync(string connectionString, CancellationToken cancellationToken)
+        {
+            await using var conn = new NpgsqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+
+            // reltuples is the planner's estimate (no table scan); -1 means never analysed.
+            const string sql = @"
+SELECT n.nspname,
+       c.relname,
+       CASE WHEN c.relkind IN ('v', 'm') THEN 'View' ELSE 'Table' END,
+       c.reltuples
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p', 'v', 'm')
+  AND NOT c.relispartition
+  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+  AND n.nspname NOT LIKE 'pg_toast%'
+  AND n.nspname NOT LIKE 'pg_temp%'
+ORDER BY n.nspname, c.relname;";
+
+            await using var cmd = new NpgsqlCommand(sql, conn) { CommandTimeout = 60 };
+            var results = new List<SourceTable>();
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                results.Add(new SourceTable(
+                    ConnectorText.Str(reader.GetValue(0)),
+                    ConnectorText.Str(reader.GetValue(1)),
+                    ConnectorText.Str(reader.GetValue(2)),
+                    ConnectorText.ToRowCount(reader.GetValue(3))));
+            }
+            return results;
+        }
+
+        public async Task<List<SourceForeignKey>> GetForeignKeysAsync(string connectionString, CancellationToken cancellationToken)
+        {
+            await using var conn = new NpgsqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+
+            // pg_catalog instead of information_schema: the latter hides constraints on tables the login does not own.
+            const string sql = @"
+SELECT ns.nspname, cl.relname, a.attname, rns.nspname, rcl.relname, ra.attname
+FROM pg_constraint con
+JOIN pg_class cl      ON cl.oid = con.conrelid
+JOIN pg_namespace ns  ON ns.oid = cl.relnamespace
+JOIN pg_class rcl     ON rcl.oid = con.confrelid
+JOIN pg_namespace rns ON rns.oid = rcl.relnamespace
+CROSS JOIN LATERAL unnest(con.conkey, con.confkey) AS k(col, rcol)
+JOIN pg_attribute a   ON a.attrelid = con.conrelid AND a.attnum = k.col
+JOIN pg_attribute ra  ON ra.attrelid = con.confrelid AND ra.attnum = k.rcol
+WHERE con.contype = 'f'
+  AND ns.nspname NOT IN ('pg_catalog', 'information_schema');";
+
+            await using var cmd = new NpgsqlCommand(sql, conn) { CommandTimeout = 60 };
+            var results = new List<SourceForeignKey>();
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                results.Add(new SourceForeignKey(
+                    ConnectorText.Str(reader.GetValue(0)), ConnectorText.Str(reader.GetValue(1)), ConnectorText.Str(reader.GetValue(2)),
+                    ConnectorText.Str(reader.GetValue(3)), ConnectorText.Str(reader.GetValue(4)), ConnectorText.Str(reader.GetValue(5))));
+            }
+            return results;
+        }
+
+        public async Task<Dictionary<string, List<string?>>> SampleValuesAsync(
+            string connectionString,
+            string schemaName,
+            string tableName,
+            IReadOnlyList<string> columnNames,
+            int maxRows,
+            CancellationToken cancellationToken)
+        {
+            if (columnNames.Count == 0)
+                return new Dictionary<string, List<string?>>(StringComparer.OrdinalIgnoreCase);
+
+            await using var conn = new NpgsqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+
+            // Identifiers come from this source's metadata and are quoted; the row limit is a parameter.
+            var sql = $"SELECT {string.Join(", ", columnNames.Select(Quote))} FROM {Quote(schemaName)}.{Quote(tableName)} LIMIT @maxRows;";
+            await using var cmd = new NpgsqlCommand(sql, conn) { CommandTimeout = 15 };
+            cmd.Parameters.AddWithValue("@maxRows", Math.Clamp(maxRows, 1, 1000));
+
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            return await ConnectorText.ReadSampleAsync(reader, columnNames, cancellationToken);
+        }
+
+        private static string Quote(string name) => "\"" + name.Replace("\"", "\"\"") + "\"";
+
         public string DescribeFailure(Exception exception) => exception switch
         {
             PostgresException { SqlState: "28P01" or "28000" } => "Login failed. Check the username and password.",

@@ -48,6 +48,9 @@ namespace PrivacyGuard.Models
         /// <summary>Result of the last test: true means the discovery login can change data (should be read-only).</summary>
         public bool? DiscoveryLoginCanWrite { get; set; }
 
+        /// <summary>When the table inventory (Step 2) was last scanned.</summary>
+        public DateTime? LastInventoryScanAtUtc { get; set; }
+
         [MaxLength(40)]
         public string LastHealthStatus { get; set; } = "Unknown";
 

@@ -137,6 +137,88 @@ ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION;";
             return results;
         }
 
+        public async Task<List<SourceTable>> GetTablesAsync(string connectionString, CancellationToken cancellationToken)
+        {
+            await using var conn = new SqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+
+            // sys.partitions gives the stored row count without scanning the table.
+            const string sql = @"
+SELECT s.name,
+       o.name,
+       CASE o.type WHEN 'V' THEN 'View' ELSE 'Table' END,
+       (SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = o.object_id AND p.index_id IN (0, 1))
+FROM sys.objects o
+JOIN sys.schemas s ON s.schema_id = o.schema_id
+WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0
+ORDER BY s.name, o.name;";
+
+            await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 60 };
+            var results = new List<SourceTable>();
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                results.Add(new SourceTable(
+                    ConnectorText.Str(reader.GetValue(0)),
+                    ConnectorText.Str(reader.GetValue(1)),
+                    ConnectorText.Str(reader.GetValue(2)),
+                    ConnectorText.ToRowCount(reader.GetValue(3))));
+            }
+            return results;
+        }
+
+        public async Task<List<SourceForeignKey>> GetForeignKeysAsync(string connectionString, CancellationToken cancellationToken)
+        {
+            await using var conn = new SqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+
+            const string sql = @"
+SELECT ps.name, pt.name, pc.name, rs.name, rt.name, rc.name
+FROM sys.foreign_key_columns fkc
+JOIN sys.tables pt  ON pt.object_id = fkc.parent_object_id
+JOIN sys.schemas ps ON ps.schema_id = pt.schema_id
+JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id
+JOIN sys.tables rt  ON rt.object_id = fkc.referenced_object_id
+JOIN sys.schemas rs ON rs.schema_id = rt.schema_id
+JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id;";
+
+            await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 60 };
+            var results = new List<SourceForeignKey>();
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                results.Add(new SourceForeignKey(
+                    ConnectorText.Str(reader.GetValue(0)), ConnectorText.Str(reader.GetValue(1)), ConnectorText.Str(reader.GetValue(2)),
+                    ConnectorText.Str(reader.GetValue(3)), ConnectorText.Str(reader.GetValue(4)), ConnectorText.Str(reader.GetValue(5))));
+            }
+            return results;
+        }
+
+        public async Task<Dictionary<string, List<string?>>> SampleValuesAsync(
+            string connectionString,
+            string schemaName,
+            string tableName,
+            IReadOnlyList<string> columnNames,
+            int maxRows,
+            CancellationToken cancellationToken)
+        {
+            if (columnNames.Count == 0)
+                return new Dictionary<string, List<string?>>(StringComparer.OrdinalIgnoreCase);
+
+            await using var conn = new SqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+
+            // Identifiers come from this source's metadata and are quoted; the row limit is a parameter.
+            var sql = $"SELECT TOP (@maxRows) {string.Join(", ", columnNames.Select(Quote))} FROM {Quote(schemaName)}.{Quote(tableName)};";
+            await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 15 };
+            cmd.Parameters.AddWithValue("@maxRows", Math.Clamp(maxRows, 1, 1000));
+
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            return await ConnectorText.ReadSampleAsync(reader, columnNames, cancellationToken);
+        }
+
+        private static string Quote(string name) => "[" + name.Replace("]", "]]") + "]";
+
         public string DescribeFailure(Exception exception) => exception switch
         {
             SqlException { Number: 18456 } => "Login failed. Check the username and password.",
