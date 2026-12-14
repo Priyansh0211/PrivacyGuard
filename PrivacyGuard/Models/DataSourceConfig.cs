@@ -51,6 +51,27 @@ namespace PrivacyGuard.Models
         /// <summary>When the table inventory (Step 2) was last scanned.</summary>
         public DateTime? LastInventoryScanAtUtc { get; set; }
 
+        // ---- Step 5: scheduled re-scan ----
+        /// <summary>True stops the background worker for this source. (Stored as "paused" so existing rows keep syncing.)</summary>
+        public bool SyncPaused { get; set; }
+
+        /// <summary>Hours between scheduled syncs; null means the SchemaSync:DefaultIntervalHours setting.</summary>
+        public int? SyncIntervalHours { get; set; }
+
+        public DateTime? LastSyncAttemptAtUtc { get; set; }
+
+        /// <summary>"Succeeded" or "Failed"; null until the first sync.</summary>
+        [MaxLength(40)]
+        public string? LastSyncStatus { get; set; }
+
+        public int ConsecutiveSyncFailures { get; set; }
+
+        /// <summary>Which worker or request is syncing this source right now (one at a time, across servers).</summary>
+        [MaxLength(100)]
+        public string? SyncLeaseOwner { get; set; }
+
+        public DateTime? SyncLeaseUntilUtc { get; set; }
+
         [MaxLength(40)]
         public string LastHealthStatus { get; set; } = "Unknown";
 

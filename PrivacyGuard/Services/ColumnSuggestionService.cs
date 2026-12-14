@@ -71,7 +71,8 @@ namespace PrivacyGuard.Services
             Guid organizationId,
             Guid dataSourceId,
             bool sampleValues,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            bool keepSampledScores = false)
         {
             var ds = await LoadSourceAsync(organizationId, dataSourceId, cancellationToken);
 
@@ -177,7 +178,8 @@ namespace PrivacyGuard.Services
                     samples));
                 samples = null; // drop sampled values as soon as the engine is done with them
 
-                if (!table.LookupKeyConfirmed)
+                // A names-only refresh must not replace a guess that was made with sampled values.
+                if (!table.LookupKeyConfirmed && !(keepSampledScores && !string.IsNullOrEmpty(table.LookupKeyColumn)))
                     table.LookupKeyColumn = ColumnSuggestionEngine.BestLookupKey(suggestions);
 
                 foreach (var s in suggestions)
@@ -205,17 +207,26 @@ namespace PrivacyGuard.Services
                         row.UpdatedAtUtc = now;
                     }
 
+                    // Names-only refresh over a row that was scored from sampled values: the column name is the
+                    // row's key, so if the data type is also unchanged, keep the better, sample-based result.
+                    var keepScore = keepSampledScores
+                                    && row.PatternMatchRatio.HasValue
+                                    && string.Equals(row.DataType, Truncate(s.Column.DataType, 64), StringComparison.OrdinalIgnoreCase);
+
                     row.TableScopeId = table.Id;
                     row.DataType = Truncate(s.Column.DataType, 64);
                     row.IsNullable = s.Column.IsNullable;
-                    row.SuggestedField = s.Field;
-                    row.Classification = s.Classification;
-                    row.Confidence = s.Confidence;
-                    row.Tier = ColumnSuggestionEngine.TierOf(s.Confidence);
-                    row.SuggestedAction = s.Action;
-                    row.SuggestedMaskStrategy = s.MaskStrategy;
-                    row.PatternMatchRatio = s.PatternMatchRatio.HasValue ? Math.Round(s.PatternMatchRatio.Value, 3) : null;
-                    row.ReasonsJson = JsonSerializer.Serialize(s.Reasons);
+                    if (!keepScore)
+                    {
+                        row.SuggestedField = s.Field;
+                        row.Classification = s.Classification;
+                        row.Confidence = s.Confidence;
+                        row.Tier = ColumnSuggestionEngine.TierOf(s.Confidence);
+                        row.SuggestedAction = s.Action;
+                        row.SuggestedMaskStrategy = s.MaskStrategy;
+                        row.PatternMatchRatio = s.PatternMatchRatio.HasValue ? Math.Round(s.PatternMatchRatio.Value, 3) : null;
+                        row.ReasonsJson = JsonSerializer.Serialize(s.Reasons);
+                    }
                     row.LastGeneratedAtUtc = now;
                     row.IsMissing = false;
 

@@ -209,6 +209,9 @@ builder.Services.AddScoped<ISchemaFieldMappingRepository, SchemaFieldMappingRepo
 builder.Services.AddScoped<ISchemaFieldMappingService, SchemaFieldMappingService>();
 builder.Services.AddScoped<ITableInventoryService, TableInventoryService>();
 builder.Services.AddScoped<IColumnSuggestionService, ColumnSuggestionService>();
+builder.Services.AddScoped<IMappingVersionService, MappingVersionService>();
+builder.Services.AddScoped<ISchemaSyncService, SchemaSyncService>();
+builder.Services.AddHostedService<SchemaSyncBackgroundService>();
 
 builder.Services.AddScoped<IPrincipalIdentityMapRepository, PrincipalIdentityMapRepository>();
 builder.Services.AddScoped<IPrincipalIdentityMapService, PrincipalIdentityMapService>();
@@ -292,6 +295,8 @@ using (var scope = app.Services.CreateScope())
         PrivacyGuard.Data.DataSeeder.Initialize(context);
         PrivacyGuard.Data.DataSeeder.HashLegacyPasswords(context);
         PrivacyGuard.Data.DataSeeder.EnsureConnectorPermissions(context);
+        DataSeeder.EnsureConnectorPermissions(context);
+        DataSeeder.EnsureConsentPublicPermissions(context);
 
     }
     catch (Exception ex)

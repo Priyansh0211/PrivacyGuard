@@ -330,6 +330,7 @@ namespace PrivacyGuard.Data
                 new() { ModuleName = "Multi-DB Connector", ActionName = "View Data Sources",       SystemName = "DataSource.View" },
                 new() { ModuleName = "Multi-DB Connector", ActionName = "Manage Data Sources",     SystemName = "DataSource.Manage" },
                 new() { ModuleName = "Multi-DB Connector", ActionName = "Manage Schema Mappings",  SystemName = "Mapping.Manage" },
+                new() { ModuleName = "Multi-DB Connector", ActionName = "Approve Mapping Versions", SystemName = "Mapping.Approve" },
                 new() { ModuleName = "Multi-DB Connector", ActionName = "Manage Identity Links",   SystemName = "IdentityMap.Manage" },
                 new() { ModuleName = "Multi-DB Connector", ActionName = "View Compliance Jobs",    SystemName = "ComplianceJob.View" },
                 new() { ModuleName = "Multi-DB Connector", ActionName = "Run Compliance Jobs",     SystemName = "ComplianceJob.Run" },
@@ -361,6 +362,61 @@ namespace PrivacyGuard.Data
                 .ToList();
 
             foreach (var roleId in superRoleIds)
+            {
+                var have = context.RolePermissions
+                    .Where(rp => rp.RoleId == roleId && permIds.Contains(rp.PermissionId))
+                    .Select(rp => rp.PermissionId)
+                    .ToHashSet();
+
+                foreach (var pid in permIds.Where(id => !have.Contains(id)))
+                {
+                    context.RolePermissions.Add(new RolePermission
+                    {
+                        Id = Guid.NewGuid(),
+                        RoleId = roleId,
+                        PermissionId = pid
+                    });
+                }
+            }
+
+            context.SaveChanges();
+        }
+
+        public static void EnsureConsentPublicPermissions(ApplicationDbContext context)
+        {
+            var wanted = new List<Permission>
+    {
+        new() { ModuleName = "Consent Management", ActionName = "Read Own Consents",        SystemName = "Consent.ReadPublic" },
+        new() { ModuleName = "Consent Management", ActionName = "Give or Withdraw Consent", SystemName = "Consent.CreatePublic" }
+    };
+
+            var wantedNames = wanted.Select(w => w.SystemName).ToList();
+            var existing = context.Permissions
+                .Where(p => wantedNames.Contains(p.SystemName))
+                .Select(p => p.SystemName)
+                .ToHashSet();
+
+            var toAdd = wanted.Where(w => !existing.Contains(w.SystemName)).ToList();
+            if (toAdd.Count > 0)
+            {
+                context.Permissions.AddRange(toAdd);
+                context.SaveChanges();
+            }
+
+            var permIds = context.Permissions
+                .Where(p => wantedNames.Contains(p.SystemName))
+                .Select(p => p.Id)
+                .ToList();
+
+            if (permIds.Count == 0) return;
+
+            // Har organization ke DataPrincipal (aur SuperAdmin / SystemAdmin) roles ko map karo
+            var targetRoleIds = context.Roles
+                .Where(r => r.Name == "DataPrincipal" || r.Name == "SuperAdmin" || r.Name == "SystemAdmin")
+                .Select(r => r.Id)
+                .ToList();
+
+            foreach (var roleId in targetRoleIds)
             {
                 var have = context.RolePermissions
                     .Where(rp => rp.RoleId == roleId && permIds.Contains(rp.PermissionId))
