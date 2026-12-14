@@ -152,6 +152,8 @@ namespace PrivacyGuard.Data
         public DbSet<TableScope> TableScopes { get; set; }
         public DbSet<ColumnSuggestion> ColumnSuggestions { get; set; }
         public DbSet<MappingVersion> MappingVersions { get; set; }
+        public DbSet<SyncRun> SyncRuns { get; set; }
+        public DbSet<SchemaDriftFinding> SchemaDriftFindings { get; set; }
         public DbSet<PrincipalIdentityMap> PrincipalIdentityMaps { get; set; }
         public DbSet<LegalHoldRecord> LegalHoldRecords { get; set; }
         public DbSet<ComplianceJob> ComplianceJobs { get; set; }
@@ -311,6 +313,30 @@ namespace PrivacyGuard.Data
                 .HasForeignKey(v => v.DataSourceId)
                 .OnDelete(DeleteBehavior.Restrict);
 
+            // Step 5: sync history and drift findings. A finding is one row per difference (its fingerprint
+            // includes the approved version), so a sync updates it instead of adding a duplicate.
+            modelBuilder.Entity<SyncRun>()
+                .HasIndex(r => new { r.DataSourceId, r.StartedAtUtc });
+
+            modelBuilder.Entity<SyncRun>()
+                .HasOne<DataSourceConfig>()
+                .WithMany()
+                .HasForeignKey(r => r.DataSourceId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<SchemaDriftFinding>()
+                .HasIndex(f => new { f.DataSourceId, f.Fingerprint })
+                .IsUnique();
+
+            modelBuilder.Entity<SchemaDriftFinding>()
+                .HasIndex(f => new { f.OrganizationId, f.DataSourceId, f.Status, f.Severity });
+
+            modelBuilder.Entity<SchemaDriftFinding>()
+                .HasOne<DataSourceConfig>()
+                .WithMany()
+                .HasForeignKey(f => f.DataSourceId)
+                .OnDelete(DeleteBehavior.Cascade);
+
             modelBuilder.Entity<SchemaFieldMapping>()
                 .HasIndex(m => new { m.DataSourceId, m.SchemaName, m.TableName, m.ColumnName })
                 .IsUnique();
@@ -451,6 +477,28 @@ namespace PrivacyGuard.Data
                     continue;
                 }
 
+                // Step 5 sync bookkeeping. A run record is operational history, not an audit event, and a
+                // source's scan time changes on every scheduled sync. A finding is audited when it appears
+                // and when its status changes, but not each time a sync merely sees it again.
+                if (entry.Entity is SyncRun)
+                    continue;
+
+                if (entry.Entity is DataSourceConfig &&
+                    entry.State == EntityState.Modified &&
+                    entry.Properties.Where(property => property.IsModified)
+                        .All(property => property.Metadata.Name is nameof(DataSourceConfig.LastInventoryScanAtUtc)
+                                                                   or nameof(DataSourceConfig.UpdatedAtUtc)))
+                {
+                    continue;
+                }
+
+                if (entry.Entity is SchemaDriftFinding &&
+                    entry.State == EntityState.Modified &&
+                    !entry.Properties.Any(property => property.IsModified && property.Metadata.Name == nameof(SchemaDriftFinding.Status)))
+                {
+                    continue;
+                }
+
                 if (entry.Entity is ColumnSuggestion &&
                     (entry.State == EntityState.Added ||
                      (entry.State == EntityState.Modified &&
@@ -476,6 +524,7 @@ namespace PrivacyGuard.Data
                         TableScope scopeEntity => scopeEntity.OrganizationId,
                         ColumnSuggestion suggestionEntity => suggestionEntity.OrganizationId,
                         MappingVersion versionEntity => versionEntity.OrganizationId,
+                        SchemaDriftFinding findingEntity => findingEntity.OrganizationId,
                         PrincipalIdentityMap idMapEntity => idMapEntity.OrganizationId,
                         LegalHoldRecord holdEntity => holdEntity.OrganizationId,
                         ComplianceJob jobEntity => jobEntity.OrganizationId,
