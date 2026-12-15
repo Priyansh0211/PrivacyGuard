@@ -1,6 +1,7 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using PrivacyGuard.Data;
 using PrivacyGuard.Interfaces.Repositories;
+using PrivacyGuard.DTOs;
 using PrivacyGuard.Models;
 
 namespace PrivacyGuard.Repositories
@@ -120,6 +121,22 @@ namespace PrivacyGuard.Repositories
         public async Task<bool> HasActiveChildrenAsync(Guid orgUnitId)
         {
             return await _context.OrgUnits.AnyAsync(o => o.ParentId == orgUnitId && o.IsActive);
+        }
+
+        public async Task<List<OrgUnitNode>> GetHierarchyAsync(Guid organizationId)
+        {
+            return await _context.OrgUnits
+                .AsNoTracking()
+                .Where(o => o.OrganizationId == organizationId)
+                .Select(o => new OrgUnitNode(o.Id, o.ParentId))
+                .ToListAsync();
+        }
+
+        public async Task<bool> ExistsActiveAsync(Guid orgUnitId, Guid organizationId)
+        {
+            return await _context.OrgUnits
+                .AsNoTracking()
+                .AnyAsync(o => o.Id == orgUnitId && o.OrganizationId == organizationId && o.IsActive);
         }
     }
 }

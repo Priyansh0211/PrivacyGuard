@@ -55,5 +55,8 @@ namespace PrivacyGuard.Interfaces.Repositories
             ComplianceJobStep step,
             CancellationToken cancellationToken = default);
 
+        /// <summary>Forget every tracked entity (the worker calls it after each job attempt).</summary>
+        void ClearTracking();
+
     }
 }

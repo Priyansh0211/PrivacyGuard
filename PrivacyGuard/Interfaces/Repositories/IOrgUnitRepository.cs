@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using PrivacyGuard.DTOs;
 using PrivacyGuard.Models;
 
 namespace PrivacyGuard.Interfaces.Repositories
@@ -24,5 +25,11 @@ namespace PrivacyGuard.Interfaces.Repositories
         Task<bool> HasAssignedDataPrincipalsAsync(Guid orgUnitId);
         Task<bool> HasActiveStaffAsync(Guid orgUnitId);
         Task<bool> HasActiveChildrenAsync(Guid orgUnitId);
+
+        /// <summary>Id and parent of every unit in the organization (read-only), to walk the tree.</summary>
+        Task<List<OrgUnitNode>> GetHierarchyAsync(Guid organizationId);
+
+        /// <summary>True when the unit exists in this organization and is active.</summary>
+        Task<bool> ExistsActiveAsync(Guid orgUnitId, Guid organizationId);
     }
 }

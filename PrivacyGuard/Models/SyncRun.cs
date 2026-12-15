@@ -2,21 +2,6 @@ using System.ComponentModel.DataAnnotations;
 
 namespace PrivacyGuard.Models
 {
-    public enum SyncRunStatus
-    {
-        Running = 0,
-        Succeeded = 1,
-        Failed = 2
-    }
-
-    public enum SyncTrigger
-    {
-        /// <summary>Started by the background worker.</summary>
-        Scheduled = 0,
-        /// <summary>Started by a person ("Sync now").</summary>
-        Manual = 1
-    }
-
     /// <summary>
     /// One run of the Step 5 sync for a data source: re-scan the tables, refresh column suggestions
     /// and compare the live schema with the approved mapping version. Holds counts only, never row data.

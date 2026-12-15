@@ -7,10 +7,4 @@ namespace PrivacyGuard.Helpers
     {
         public OrgUnitConflictException(string message) : base(message) { }
     }
-
-    // 403 Forbidden ke liye (branch ke bahar ki unit)
-    public class OrgUnitForbiddenException : InvalidOperationException
-    {
-        public OrgUnitForbiddenException(string message) : base(message) { }
-    }
 }

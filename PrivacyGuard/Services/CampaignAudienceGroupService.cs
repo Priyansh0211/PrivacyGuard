@@ -1,5 +1,3 @@
-using Microsoft.EntityFrameworkCore;
-using PrivacyGuard.Data;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
@@ -12,12 +10,10 @@ namespace PrivacyGuard.Services
 {
     public class CampaignAudienceGroupService : ICampaignAudienceGroupService
     {
-        private readonly ApplicationDbContext _dbContext;
         private readonly ICampaignAudienceGroupRepository _repository;
 
-        public CampaignAudienceGroupService(ApplicationDbContext dbContext, ICampaignAudienceGroupRepository repository)
+        public CampaignAudienceGroupService(ICampaignAudienceGroupRepository repository)
         {
-            _dbContext = dbContext;
             _repository = repository;
         }
 
@@ -58,9 +54,7 @@ namespace PrivacyGuard.Services
 
             foreach (var member in normalizedMembers)
             {
-                var exists = member.UserType == "InternalUser"
-                    ? await _dbContext.Users.AnyAsync(user => user.UserId == member.MemberId && user.OrganizationId == organizationId && user.IsActive)
-                    : await _dbContext.DataPrincipals.AnyAsync(principal => principal.DataPrincipalId == member.MemberId && principal.OrganizationId == organizationId);
+                var exists = await _repository.MemberExistsAsync(organizationId, member.MemberId, member.UserType);
 
                 if (!exists) throw new ArgumentException($"Audience member '{member.MemberId}' is invalid for this organization.");
             }
@@ -69,10 +63,7 @@ namespace PrivacyGuard.Services
         private async Task EnsureUniqueNameAsync(Guid organizationId, string name, Guid? excludedGroupId)
         {
             var normalizedName = name.Trim().ToLower();
-            var exists = await _dbContext.CampaignAudienceGroups.AnyAsync(group =>
-                group.OrganizationId == organizationId &&
-                group.Name.ToLower() == normalizedName &&
-                (!excludedGroupId.HasValue || group.GroupId != excludedGroupId.Value));
+            var exists = await _repository.NameExistsAsync(organizationId, normalizedName, excludedGroupId);
 
             if (exists) throw new ArgumentException("An audience group with this name already exists.");
         }

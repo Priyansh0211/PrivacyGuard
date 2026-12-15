@@ -4,6 +4,7 @@ using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
 using System.Security.Claims;
+using PrivacyGuard.DTOs;
 
 namespace PrivacyGuard.Controllers
 {
@@ -13,10 +14,41 @@ namespace PrivacyGuard.Controllers
     public class ComplianceJobsController : ControllerBase
     {
         private readonly IComplianceJobService _jobService;
-        public ComplianceJobsController(IComplianceJobService jobService)
+        private readonly IDsarExportService _dsarExport;
+        private readonly IErasureCertificateService _certificates;
+        private readonly IAuditService _auditService;
+        private readonly ILogger<ComplianceJobsController> _logger;
+
+        public ComplianceJobsController(IComplianceJobService jobService, IDsarExportService dsarExport,
+            IErasureCertificateService certificates, IAuditService auditService, ILogger<ComplianceJobsController> logger)
         {
             _jobService = jobService;
+            _dsarExport = dsarExport;
+            _certificates = certificates;
+            _auditService = auditService;
+            _logger = logger;
         }
+
+        private string? GetClientIpAddress()
+        {
+            var remoteIpAddress = HttpContext.Connection.RemoteIpAddress;
+            if (remoteIpAddress?.IsIPv4MappedToIPv6 == true)
+                remoteIpAddress = remoteIpAddress.MapToIPv4();
+            return remoteIpAddress?.ToString();
+        }
+
+        // Download ka audit pehle likho, file baad mein do: audit fail hua to file nahi jaayegi.
+        private Task AuditDownloadAsync(Guid organizationId, Guid? userId, string action, Guid jobId, object details, CancellationToken ct) =>
+            _auditService.RecordComplianceEventAsync(
+                userId,
+                organizationId,
+                User.FindFirstValue(ClaimTypes.Email) ?? userId?.ToString() ?? "Unknown",
+                User.FindFirstValue(ClaimTypes.Role) ?? "Unknown",
+                GetClientIpAddress(),
+                action,
+                jobId,
+                details,
+                ct);
         private bool TryGetContext(out Guid organizationId, out Guid? userId)
         {
             organizationId = Guid.Empty;
@@ -124,6 +156,74 @@ namespace PrivacyGuard.Controllers
             {
                 var job = await _jobService.RetryAsync(id, orgId, ct);
                 return job == null ? NotFound() : Ok(job);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// Step 9: download the result of a finished DsarExport job as one ZIP (README.txt, data.json, CSVs).
+        /// It holds personal data, so only DPO-level users (ComplianceJob.Approve) can download it.
+        /// </summary>
+        [HttpGet("{id:guid}/dsar-export")]
+        [HasPermission("ComplianceJob.Approve")]
+        public async Task<IActionResult> DownloadDsarExport(Guid id, CancellationToken ct)
+        {
+            if (!TryGetContext(out var orgId, out var userId))
+                return BadRequest(new { message = "OrganizationId claim missing in token." });
+
+            try
+            {
+                var file = await _dsarExport.BuildDownloadAsync(orgId, id, ct);
+                await AuditDownloadAsync(orgId, userId, "DsarExportDownloaded", id, new
+                {
+                    JobId = id,
+                    file.FileName,
+                    SizeBytes = file.Content.Length,
+                    ZipSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file.Content)).ToLowerInvariant()
+                }, ct);
+                _logger.LogInformation("DSAR export of job {JobId} downloaded by user {UserId} (organization {OrganizationId}).",
+                    id, userId, orgId);
+                return File(file.Content, "application/zip", file.FileName);
+            }
+            catch (KeyNotFoundException)
+            {
+                return NotFound();
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// Step 10: PDF certificate of a finished Erasure or RetentionSweep job. The X-Content-Hash header carries
+        /// the same SHA-256 that is printed on the certificate.
+        /// </summary>
+        [HttpGet("{id:guid}/certificate")]
+        [HasPermission("ComplianceJob.View")]
+        public async Task<IActionResult> DownloadCertificate(Guid id, CancellationToken ct)
+        {
+            if (!TryGetContext(out var orgId, out var userId))
+                return BadRequest(new { message = "OrganizationId claim missing in token." });
+
+            try
+            {
+                var file = await _certificates.BuildAsync(orgId, id, ct);
+                await AuditDownloadAsync(orgId, userId, "ErasureCertificateDownloaded", id, new
+                {
+                    JobId = id,
+                    file.FileName,
+                    file.ContentHash
+                }, ct);
+                Response.Headers["X-Content-Hash"] = file.ContentHash;
+                return File(file.Content, "application/pdf", file.FileName);
+            }
+            catch (KeyNotFoundException)
+            {
+                return NotFound();
             }
             catch (InvalidOperationException ex)
             {

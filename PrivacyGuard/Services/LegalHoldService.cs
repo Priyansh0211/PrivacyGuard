@@ -1,22 +1,24 @@
-﻿using Microsoft.EntityFrameworkCore;
-using PrivacyGuard.Data;
-using PrivacyGuard.Interfaces.Repositories;
+﻿using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
+using PrivacyGuard.DTOs;
 
 namespace PrivacyGuard.Services
 {
     public class LegalHoldService : ILegalHoldService
     {
         private readonly ILegalHoldRepository _repository;
-        private readonly ApplicationDbContext _context;
+        private readonly IDataPrincipalRepository _principals;
+        private readonly IDataSourceRepository _dataSources;
 
         public LegalHoldService(
             ILegalHoldRepository repository,
-            ApplicationDbContext context)
+            IDataPrincipalRepository principals,
+            IDataSourceRepository dataSources)
         {
             _repository = repository;
-            _context = context;
+            _principals = principals;
+            _dataSources = dataSources;
         }
 
         public async Task<LegalHoldResponse> PlaceHoldAsync(
@@ -28,20 +30,13 @@ namespace PrivacyGuard.Services
             if (string.IsNullOrWhiteSpace(request.Reason))
                 throw new ArgumentException("Legal hold reason is required.");
 
-            var principal = await _context.DataPrincipals
-                .FirstOrDefaultAsync(p => p.DataPrincipalId == request.DataPrincipalId
-                                          && p.OrganizationId == organizationId,
-                    cancellationToken)
+            var principal = await _principals.GetForUpdateAsync(request.DataPrincipalId, organizationId, cancellationToken)
                 ?? throw new KeyNotFoundException("DataPrincipal not found in your organization.");
 
             if (request.DataSourceId.HasValue)
             {
-                var dsExists = await _context.DataSourceConfigs
-                    .AsNoTracking()
-                    .AnyAsync(d => d.Id == request.DataSourceId.Value
-                                   && d.OrganizationId == organizationId
-                                   && d.IsActive,
-                        cancellationToken);
+                var dsExists = await _dataSources.FindActiveAsync(
+                    request.DataSourceId.Value, organizationId, tracking: false, cancellationToken) != null;
                 if (!dsExists)
                     throw new KeyNotFoundException("Target DataSource not found in your organization.");
             }
@@ -68,7 +63,7 @@ namespace PrivacyGuard.Services
                 principal.IsOnLegalHold = true;
                 principal.LegalHoldReason = created.Reason;
                 principal.UpdatedAt = DateTime.UtcNow;
-                await _context.SaveChangesAsync(cancellationToken);
+                await _principals.SaveChangesAsync(cancellationToken);
             }
 
             return MapToResponse(created);
@@ -97,17 +92,14 @@ namespace PrivacyGuard.Services
             var anyRemainingHold = await _repository.HasActiveHoldAsync(
                 entity.DataPrincipalId, organizationId, null, cancellationToken);
 
-            var principal = await _context.DataPrincipals
-                .FirstOrDefaultAsync(p => p.DataPrincipalId == entity.DataPrincipalId
-                                          && p.OrganizationId == organizationId,
-                    cancellationToken);
+            var principal = await _principals.GetForUpdateAsync(entity.DataPrincipalId, organizationId, cancellationToken);
 
             if (principal != null && !anyRemainingHold)
             {
                 principal.IsOnLegalHold = false;
                 principal.LegalHoldReason = null;
                 principal.UpdatedAt = DateTime.UtcNow;
-                await _context.SaveChangesAsync(cancellationToken);
+                await _principals.SaveChangesAsync(cancellationToken);
             }
 
             return MapToResponse(updated);
@@ -139,11 +131,7 @@ namespace PrivacyGuard.Services
             Guid? dataSourceId = null,
             CancellationToken cancellationToken = default)
         {
-            var directFlag = await _context.DataPrincipals
-                .AsNoTracking()
-                .Where(p => p.DataPrincipalId == dataPrincipalId && p.OrganizationId == organizationId)
-                .Select(p => p.IsOnLegalHold)
-                .FirstOrDefaultAsync(cancellationToken);
+            var directFlag = await _principals.IsFlaggedOnLegalHoldAsync(dataPrincipalId, organizationId, cancellationToken);
 
             if (directFlag)
                 return true;

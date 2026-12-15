@@ -1,6 +1,5 @@
 ﻿using PrivacyGuard.DTOs;
 using PrivacyGuard.Helpers;
-using PrivacyGuard.Interfaces;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Models;
 using PrivacyGuard.Interfaces.Services;

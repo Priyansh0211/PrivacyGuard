@@ -3,58 +3,6 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace PrivacyGuard.Models
 {
-    /// <summary>Kavach's own name for a kind of personal data, the same across every customer's schema.</summary>
-    public enum PersonalDataField
-    {
-        Other = 0,
-        PersonIdentifier = 1,
-        PersonName = 2,
-        GuardianName = 3,
-        Email = 4,
-        Phone = 5,
-        Address = 6,
-        DateOfBirth = 7,
-        Age = 8,
-        Gender = 9,
-        Photo = 10,
-        Aadhaar = 11,
-        Pan = 12,
-        Passport = 13,
-        VoterId = 14,
-        DrivingLicence = 15,
-        OtherGovtId = 16,
-        BankAccount = 17,
-        BankIfsc = 18,
-        Upi = 19,
-        PaymentCard = 20,
-        Health = 21,
-        CasteOrReligion = 22,
-        Biometric = 23
-    }
-
-    public enum DataClassification
-    {
-        /// <summary>Finds the person's rows (student_id, roll_no, uhid). Used as the lookup key.</summary>
-        Identifier = 0,
-        Personal = 1,
-        /// <summary>IDs, financial, health, caste/religion, biometric: extra care, usually Nullify.</summary>
-        Sensitive = 2
-    }
-
-    public enum SuggestionStatus
-    {
-        Open = 0,
-        Accepted = 1,
-        Rejected = 2
-    }
-
-    public enum ConfidenceTier
-    {
-        Low = 0,     // below 60: shown as "possible"
-        Medium = 1,  // 60-89: needs a person to look
-        High = 2     // 90 and above: safe to bulk-accept
-    }
-
     /// <summary>
     /// One suggested mapping for a column of an in-scope table (Step 3). Accepting it creates a
     /// SchemaFieldMapping row (or, for an identifier in a direct-personal table, sets the table's

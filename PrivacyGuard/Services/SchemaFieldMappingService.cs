@@ -1,11 +1,11 @@
 ﻿using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.EntityFrameworkCore;
 using PrivacyGuard.Connectors;
-using PrivacyGuard.Data;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
+using PrivacyGuard.DTOs;
+using PrivacyGuard.Interfaces.Connectors;
 
 namespace PrivacyGuard.Services
 {
@@ -15,20 +15,23 @@ namespace PrivacyGuard.Services
         private static readonly Regex IdentifierPattern = new(@"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.Compiled);
 
         private readonly ISchemaFieldMappingRepository _repository;
-        private readonly ApplicationDbContext _context;
+        private readonly IDataSourceRepository _dataSources;
+        private readonly IDataInventoryRepository _inventories;
         private readonly IDataProtector _protector;
         private readonly ISourceConnectorFactory _connectors;
         private readonly ConnectorNetworkGuard _networkGuard;
 
         public SchemaFieldMappingService(
             ISchemaFieldMappingRepository repository,
-            ApplicationDbContext context,
+            IDataSourceRepository dataSources,
+            IDataInventoryRepository inventories,
             IDataProtectionProvider dataProtectionProvider,
             ISourceConnectorFactory connectors,
             ConnectorNetworkGuard networkGuard)
         {
             _repository = repository;
-            _context = context;
+            _dataSources = dataSources;
+            _inventories = inventories;
             _protector = dataProtectionProvider.CreateProtector(ProtectorPurpose);
             _connectors = connectors;
             _networkGuard = networkGuard;
@@ -41,10 +44,7 @@ namespace PrivacyGuard.Services
             string? tableFilter = null,
             CancellationToken cancellationToken = default)
         {
-            var ds = await _context.DataSourceConfigs
-                .AsNoTracking()
-                .FirstOrDefaultAsync(d => d.Id == dataSourceId && d.OrganizationId == organizationId && d.IsActive,
-                    cancellationToken)
+            var ds = await _dataSources.FindActiveAsync(dataSourceId, organizationId, tracking: false, cancellationToken)
                 ?? throw new KeyNotFoundException("Data source not found.");
 
             var existingMappings = await _repository.GetByDataSourceAsync(
@@ -258,17 +258,13 @@ namespace PrivacyGuard.Services
             string? statutoryRetentionBasis,
             CancellationToken cancellationToken)
         {
-            var dsExists = await _context.DataSourceConfigs
-                .AnyAsync(d => d.Id == dataSourceId && d.OrganizationId == organizationId && d.IsActive,
-                    cancellationToken);
+            var dsExists = await _dataSources.FindActiveAsync(dataSourceId, organizationId, tracking: false, cancellationToken) != null;
             if (!dsExists)
                 throw new KeyNotFoundException("Target data source not found in your organization.");
 
             if (dataInventoryId.HasValue)
             {
-                var invExists = await _context.DataInventories
-                    .AnyAsync(i => i.DataInventoryId == dataInventoryId.Value && i.OrganizationId == organizationId,
-                        cancellationToken);
+                var invExists = await _inventories.ExistsAsync(dataInventoryId.Value, organizationId);
                 if (!invExists)
                     throw new KeyNotFoundException("Referenced DataInventory item not found in your organization.");
             }

@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
+using PrivacyGuard.DTOs;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -18,10 +20,12 @@ namespace PrivacyGuard.Controllers
     public class SchemaSyncController : ControllerBase
     {
         private readonly ISchemaSyncService _service;
+        private readonly IErasureGateService _erasureGate;
 
-        public SchemaSyncController(ISchemaSyncService service)
+        public SchemaSyncController(ISchemaSyncService service, IErasureGateService erasureGate)
         {
             _service = service;
+            _erasureGate = erasureGate;
         }
 
         private bool TryGetOrganizationId(out Guid organizationId)
@@ -81,6 +85,18 @@ namespace PrivacyGuard.Controllers
         {
             if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
             return await Run(async () => Ok(await _service.GetDriftAsync(orgId, dataSourceId, includeResolved, ct)));
+        }
+
+        /// <summary>
+        /// Step 6: is this source ready for erasure right now? Checks the approved mapping version, open blocking
+        /// drift findings, and reads the live column list (metadata only). Ready=false comes with the reasons.
+        /// </summary>
+        [HttpGet("datasource/{dataSourceId:guid}/erasure-readiness")]
+        [HasPermission("DataSource.View")]
+        public async Task<IActionResult> GetErasureReadiness(Guid dataSourceId, CancellationToken ct)
+        {
+            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+            return await Run(async () => Ok(await _erasureGate.GetReadinessAsync(orgId, dataSourceId, ct)));
         }
 
         /// <summary>Mark a warning as seen (a short note is required). Blocking findings cannot be acknowledged.</summary>

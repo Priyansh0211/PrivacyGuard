@@ -15,6 +15,12 @@ namespace PrivacyGuard.Interfaces.Repositories
             Guid organizationId,
             CancellationToken cancellationToken = default);
 
+        /// <summary>All active mappings of the organization, read-only. excludeExempt drops IsExemptFromErasure rows.</summary>
+        Task<List<SchemaFieldMapping>> GetActiveByOrganizationAsync(
+            Guid organizationId,
+            bool excludeExempt,
+            CancellationToken cancellationToken = default);
+
         Task<SchemaFieldMapping?> GetByIdAsync(
             Guid id,
             Guid organizationId,
@@ -26,6 +32,15 @@ namespace PrivacyGuard.Interfaces.Repositories
             string tableName,
             string columnName,
             Guid? excludeId = null,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>The active mapping of one column, tracked, or null.</summary>
+        Task<SchemaFieldMapping?> FindActiveColumnAsync(
+            Guid organizationId,
+            Guid dataSourceId,
+            string schemaName,
+            string tableName,
+            string columnName,
             CancellationToken cancellationToken = default);
 
         Task<SchemaFieldMapping> CreateAsync(

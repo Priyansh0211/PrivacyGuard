@@ -1,13 +1,13 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
-using PrivacyGuard.Connectors;
-using PrivacyGuard.Data;
+using PrivacyGuard.DTOs;
+using PrivacyGuard.Helpers;
+using PrivacyGuard.Interfaces.Connectors;
+using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
-using PrivacyGuard.Services.Inventory;
 
 namespace PrivacyGuard.Services
 {
@@ -19,8 +19,6 @@ namespace PrivacyGuard.Services
     /// </summary>
     public class ColumnSuggestionService : IColumnSuggestionService
     {
-        private const string ProtectorPurpose = "Kavach.DataSource.ConnectionStrings.v1";
-
         private const int SampleRows = 100;
         private const int MaxSampledColumnsPerTable = 40;
         private const int MaxTablesToSample = 300;
@@ -37,27 +35,30 @@ namespace PrivacyGuard.Services
             "Decision", "FieldOverride", "ActionOverride", "LookupKeyOverride", "RetentionBasis"
         };
 
-        private readonly ApplicationDbContext _context;
-        private readonly IDataProtector _protector;
-        private readonly ISourceConnectorFactory _connectors;
-        private readonly ConnectorNetworkGuard _networkGuard;
+        private readonly IColumnSuggestionRepository _suggestions;
+        private readonly ITableScopeRepository _tableScopes;
+        private readonly ISchemaFieldMappingRepository _mappings;
+        private readonly IDataSourceRepository _dataSources;
+        private readonly ISourceConnectionResolver _connectionResolver;
         private readonly ISchemaFieldMappingService _mappingService;
         private readonly bool _samplingEnabled;
         private readonly ILogger<ColumnSuggestionService> _logger;
 
         public ColumnSuggestionService(
-            ApplicationDbContext context,
-            IDataProtectionProvider dataProtectionProvider,
-            ISourceConnectorFactory connectors,
-            ConnectorNetworkGuard networkGuard,
+            IColumnSuggestionRepository suggestions,
+            ITableScopeRepository tableScopes,
+            ISchemaFieldMappingRepository mappings,
+            IDataSourceRepository dataSources,
+            ISourceConnectionResolver connectionResolver,
             ISchemaFieldMappingService mappingService,
             IConfiguration configuration,
             ILogger<ColumnSuggestionService> logger)
         {
-            _context = context;
-            _protector = dataProtectionProvider.CreateProtector(ProtectorPurpose);
-            _connectors = connectors;
-            _networkGuard = networkGuard;
+            _suggestions = suggestions;
+            _tableScopes = tableScopes;
+            _mappings = mappings;
+            _dataSources = dataSources;
+            _connectionResolver = connectionResolver;
             _mappingService = mappingService;
             _samplingEnabled = configuration.GetValue<bool?>("Connectors:SampleValuesForSuggestions") ?? true;
             _logger = logger;
@@ -76,9 +77,7 @@ namespace PrivacyGuard.Services
         {
             var ds = await LoadSourceAsync(organizationId, dataSourceId, cancellationToken);
 
-            var allTables = await _context.TableScopes
-                .Where(t => t.DataSourceId == ds.Id && t.OrganizationId == organizationId)
-                .ToListAsync(cancellationToken);
+            var allTables = await _tableScopes.GetByDataSourceAsync(organizationId, ds.Id, cancellationToken);
 
             var inScope = allTables
                 .Where(t => t.Decision == ScopeDecision.InScope && !t.IsMissingInLatestScan)
@@ -91,8 +90,9 @@ namespace PrivacyGuard.Services
                          .Select(t => TableClassifier.Key(t.SchemaName, t.TableName)),
                 StringComparer.OrdinalIgnoreCase);
 
-            var connector = _connectors.Get(ds.DbType);
-            var connStr = await ResolveDiscoveryConnectionAsync(ds, connector, cancellationToken);
+            var resolved = await _connectionResolver.ResolveDiscoveryAsync(ds, "Column suggestions", cancellationToken);
+            var connector = resolved.Connector;
+            var connStr = resolved.ConnectionString;
 
             List<SourceColumn> columns;
             List<SourceForeignKey> foreignKeys;
@@ -114,15 +114,10 @@ namespace PrivacyGuard.Services
                 .GroupBy(f => TableClassifier.Key(f.SchemaName, f.TableName), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => (IReadOnlyList<SourceForeignKey>)g.ToList(), StringComparer.OrdinalIgnoreCase);
 
-            var existing = await _context.ColumnSuggestions
-                .Where(s => s.DataSourceId == ds.Id && s.OrganizationId == organizationId)
-                .ToListAsync(cancellationToken);
+            var existing = await _suggestions.GetByDataSourceAsync(organizationId, ds.Id, cancellationToken);
             var existingByKey = existing.ToDictionary(s => ColumnKey(s.SchemaName, s.TableName, s.ColumnName), StringComparer.OrdinalIgnoreCase);
 
-            var mappings = await _context.SchemaFieldMappings
-                .Where(m => m.DataSourceId == ds.Id && m.OrganizationId == organizationId && m.IsActive)
-                .Select(m => new { m.Id, m.SchemaName, m.TableName, m.ColumnName })
-                .ToListAsync(cancellationToken);
+            var mappings = await _mappings.GetByDataSourceAsync(ds.Id, organizationId, includeInactive: false, cancellationToken);
             var mappingByKey = mappings
                 .GroupBy(m => ColumnKey(m.SchemaName, m.TableName, m.ColumnName), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
@@ -199,7 +194,7 @@ namespace PrivacyGuard.Services
                             ColumnName = s.Column.ColumnName,
                             CreatedAtUtc = now
                         };
-                        _context.ColumnSuggestions.Add(row);
+                        _suggestions.Add(row);
                         newCount++;
                     }
                     else
@@ -266,7 +261,8 @@ namespace PrivacyGuard.Services
 
             try
             {
-                await _context.SaveChangesAsync(cancellationToken);
+                // Saves the suggestions and the tables' lookup-key guesses together (same DbContext).
+                await _suggestions.SaveChangesAsync(cancellationToken);
             }
             catch (DbUpdateException ex)
             {
@@ -289,29 +285,8 @@ namespace PrivacyGuard.Services
         {
             await LoadSourceAsync(organizationId, query.DataSourceId, cancellationToken, requireConnector: false);
 
-            var tables = await InScopeTablesQuery(organizationId, query.DataSourceId)
-                .AsNoTracking()
-                .OrderBy(t => t.SchemaName).ThenBy(t => t.TableName)
-                .ToListAsync(cancellationToken);
-
-            var q = VisibleSuggestionsQuery(organizationId, query.DataSourceId).AsNoTracking();
-            if (query.TableScopeId.HasValue) q = q.Where(s => s.TableScopeId == query.TableScopeId.Value);
-            if (query.Tier.HasValue) q = q.Where(s => s.Tier == query.Tier.Value);
-            if (query.Status.HasValue) q = q.Where(s => s.Status == query.Status.Value);
-            if (query.Field.HasValue) q = q.Where(s => s.SuggestedField == query.Field.Value);
-            if (!string.IsNullOrWhiteSpace(query.Search))
-            {
-                var term = query.Search.Trim();
-                if (term.Length > 128) term = term[..128];
-                q = q.Where(s => s.ColumnName.Contains(term) || s.TableName.Contains(term));
-            }
-
-            var items = await q
-                .OrderBy(s => s.TableName)
-                .ThenBy(s => s.Classification == DataClassification.Identifier ? 0 : 1)
-                .ThenByDescending(s => s.Confidence)
-                .ThenBy(s => s.ColumnName)
-                .ToListAsync(cancellationToken);
+            var tables = await _tableScopes.GetInScopeAsync(organizationId, query.DataSourceId, cancellationToken);
+            var items = await _suggestions.SearchVisibleAsync(organizationId, query, cancellationToken);
 
             var summary = await BuildSummaryAsync(organizationId, query.DataSourceId, cancellationToken);
             return new ColumnSuggestionListResponse(
@@ -364,7 +339,7 @@ namespace PrivacyGuard.Services
             s.DecidedAtUtc = DateTime.UtcNow;
             s.UpdatedAtUtc = s.DecidedAtUtc;
 
-            await _context.SaveChangesAsync(cancellationToken);
+            await _suggestions.SaveChangesAsync(cancellationToken);
             return MapToResponse(s);
         }
 
@@ -386,7 +361,7 @@ namespace PrivacyGuard.Services
             s.DecidedAtUtc = null;
             s.UpdatedAtUtc = DateTime.UtcNow;
 
-            await _context.SaveChangesAsync(cancellationToken);
+            await _suggestions.SaveChangesAsync(cancellationToken);
             return MapToResponse(s);
         }
 
@@ -399,12 +374,7 @@ namespace PrivacyGuard.Services
             await LoadSourceAsync(organizationId, dataSourceId, cancellationToken, requireConnector: false);
 
             // Identifiers first: they set the lookup keys the other columns need.
-            var ids = await VisibleSuggestionsQuery(organizationId, dataSourceId)
-                .Where(s => s.Status == SuggestionStatus.Open && s.Tier == ConfidenceTier.High)
-                .OrderBy(s => s.Classification == DataClassification.Identifier ? 0 : 1)
-                .ThenByDescending(s => s.Confidence)
-                .Select(s => s.Id)
-                .ToListAsync(cancellationToken);
+            var ids = await _suggestions.GetOpenHighConfidenceIdsAsync(organizationId, dataSourceId, cancellationToken);
 
             int accepted = 0, noKey = 0, failed = 0;
             var errors = new List<string>();
@@ -440,7 +410,7 @@ namespace PrivacyGuard.Services
                     failed++;
                     if (errors.Count < 50)
                         errors.Add($"{s.TableName}.{s.ColumnName}: {ex.Message}");
-                    _context.ChangeTracker.Clear(); // drop half-done changes before the next row
+                    _suggestions.ClearTracking(); // drop half-done changes before the next row
                 }
             }
 
@@ -457,16 +427,14 @@ namespace PrivacyGuard.Services
             if (!IdentifierPattern.IsMatch(columnName))
                 throw new ArgumentException("Enter a column name made of letters, digits and underscores.");
 
-            var table = await _context.TableScopes
-                .Include(t => t.DataSource)
-                .FirstOrDefaultAsync(t => t.Id == tableScopeId && t.OrganizationId == organizationId
-                                          && t.DataSource != null && t.DataSource.IsActive, cancellationToken);
+            var table = await _tableScopes.GetActiveByIdAsync(organizationId, tableScopeId, cancellationToken);
             if (table == null)
                 return null;
 
             // Check the column exists right now in the live table, and take its exact spelling.
-            var connector = _connectors.Get(table.DataSource!.DbType);
-            var connStr = await ResolveDiscoveryConnectionAsync(table.DataSource, connector, cancellationToken);
+            var resolved = await _connectionResolver.ResolveDiscoveryAsync(table.DataSource!, "Column suggestions", cancellationToken);
+            var connector = resolved.Connector;
+            var connStr = resolved.ConnectionString;
             List<SourceColumn> cols;
             try
             {
@@ -486,7 +454,7 @@ namespace PrivacyGuard.Services
                 throw new ArgumentException($"Column '{columnName}' was not found in {table.SchemaName}.{table.TableName}.");
 
             await ConfirmLookupKeyAsync(table, match.ColumnName, null, null, cancellationToken);
-            await _context.SaveChangesAsync(cancellationToken);
+            await _tableScopes.SaveChangesAsync(cancellationToken);
             return MapTable(table);
         }
 
@@ -501,11 +469,7 @@ namespace PrivacyGuard.Services
         {
             var ds = await LoadSourceAsync(organizationId, dataSourceId, cancellationToken, requireConnector: false);
 
-            var rows = await VisibleSuggestionsQuery(organizationId, dataSourceId)
-                .AsNoTracking()
-                .Include(s => s.TableScope)
-                .OrderBy(s => s.TableName).ThenBy(s => s.ColumnName)
-                .ToListAsync(cancellationToken);
+            var rows = await _suggestions.GetVisibleForExportAsync(organizationId, dataSourceId, cancellationToken);
 
             var sb = new StringBuilder();
             sb.Append(CsvUtil.Row(CsvHeader)).Append("\r\n");
@@ -647,7 +611,7 @@ namespace PrivacyGuard.Services
                 catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException)
                 {
                     errors.Add(new CsvImportRowError(line, ex.Message));
-                    _context.ChangeTracker.Clear();
+                    _suggestions.ClearTracking();
                 }
 
                 if (errors.Count >= 200)
@@ -680,7 +644,8 @@ namespace PrivacyGuard.Services
             if (s.IsMissing)
                 throw new InvalidOperationException("This column was not found in the last generate. Generate suggestions again.");
 
-            var table = s.TableScope ?? await _context.TableScopes.FirstAsync(t => t.Id == s.TableScopeId, cancellationToken);
+            var table = s.TableScope ?? await _tableScopes.FindByIdAsync(s.TableScopeId, cancellationToken)
+                ?? throw new KeyNotFoundException("The table of this suggestion was not found.");
             if (table.Decision != ScopeDecision.InScope)
                 throw new InvalidOperationException("The table is no longer in scope.");
 
@@ -691,7 +656,7 @@ namespace PrivacyGuard.Services
             var now = DateTime.UtcNow;
             var isIdentifier = field == PersonalDataField.PersonIdentifier;
 
-            await using var tx = await _context.Database.BeginTransactionAsync(cancellationToken);
+            await using var tx = await _suggestions.BeginTransactionAsync(cancellationToken);
 
             Guid? mappingId = null;
 
@@ -745,7 +710,7 @@ namespace PrivacyGuard.Services
             s.DecidedAtUtc = now;
             s.UpdatedAtUtc = now;
 
-            await _context.SaveChangesAsync(cancellationToken);
+            await _suggestions.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
         }
 
@@ -762,10 +727,8 @@ namespace PrivacyGuard.Services
             DataClassification classification,
             CancellationToken cancellationToken)
         {
-            var existing = await _context.SchemaFieldMappings.FirstOrDefaultAsync(m =>
-                m.DataSourceId == s.DataSourceId && m.OrganizationId == organizationId && m.IsActive
-                && m.SchemaName == s.SchemaName && m.TableName == s.TableName && m.ColumnName == s.ColumnName,
-                cancellationToken);
+            var existing = await _mappings.FindActiveColumnAsync(
+                organizationId, s.DataSourceId, s.SchemaName, s.TableName, s.ColumnName, cancellationToken);
 
             Guid id;
             if (existing != null)
@@ -789,7 +752,8 @@ namespace PrivacyGuard.Services
                 id = created.Id;
             }
 
-            var entity = await _context.SchemaFieldMappings.FirstAsync(m => m.Id == id, cancellationToken);
+            var entity = await _mappings.GetByIdAsync(id, organizationId, cancellationToken)
+                ?? throw new KeyNotFoundException("The mapping was not found.");
             entity.CanonicalField = field;
             entity.Classification = classification;
             entity.SuggestionConfidence = s.Confidence;
@@ -808,10 +772,7 @@ namespace PrivacyGuard.Services
             table.LookupKeyConfirmed = true;
             table.UpdatedAtUtc = DateTime.UtcNow;
 
-            var identifiers = await _context.ColumnSuggestions
-                .Where(x => x.TableScopeId == table.Id && x.Classification == DataClassification.Identifier
-                            && x.Status == SuggestionStatus.Open && x.SuggestedAction == null)
-                .ToListAsync(cancellationToken);
+            var identifiers = await _suggestions.GetOpenLookupKeyCandidatesAsync(table.Id, cancellationToken);
 
             foreach (var other in identifiers)
             {
@@ -840,49 +801,22 @@ namespace PrivacyGuard.Services
         private async Task<DataSourceConfig> LoadSourceAsync(
             Guid organizationId, Guid dataSourceId, CancellationToken cancellationToken, bool requireConnector = true)
         {
-            var ds = await _context.DataSourceConfigs
-                .FirstOrDefaultAsync(x => x.Id == dataSourceId && x.OrganizationId == organizationId && x.IsActive, cancellationToken)
+            var ds = await _dataSources.FindActiveAsync(dataSourceId, organizationId, tracking: true, cancellationToken)
                 ?? throw new KeyNotFoundException("Data source not found.");
 
-            if (requireConnector)
-            {
-                if (ds.DbType == DataSourceDbType.Internal || !_connectors.Supports(ds.DbType))
-                    throw new InvalidOperationException($"Column suggestions are not available for '{ds.DbType}' sources.");
-                if (ds.ConnectionMode != ConnectorModes.DirectTls)
-                    throw new InvalidOperationException($"Connection mode '{ds.ConnectionMode}' is not available yet.");
-            }
+            // Engine and connection-mode checks run early (before any table work) for the generate path.
+            if (requireConnector && (ds.DbType == DataSourceDbType.Internal || ds.ConnectionMode != ConnectorModes.DirectTls))
+                await _connectionResolver.ResolveDiscoveryAsync(ds, "Column suggestions", cancellationToken);
             return ds;
         }
 
-        private async Task<ColumnSuggestion?> LoadSuggestionAsync(Guid organizationId, Guid id, CancellationToken cancellationToken) =>
-            await _context.ColumnSuggestions
-                .Include(s => s.TableScope)
-                .ThenInclude(t => t!.DataSource)
-                .FirstOrDefaultAsync(s => s.Id == id && s.OrganizationId == organizationId
-                                          && s.TableScope != null && s.TableScope.DataSource != null
-                                          && s.TableScope.DataSource.IsActive, cancellationToken);
-
-        private IQueryable<TableScope> InScopeTablesQuery(Guid organizationId, Guid dataSourceId) =>
-            _context.TableScopes.Where(t => t.OrganizationId == organizationId && t.DataSourceId == dataSourceId
-                                            && t.Decision == ScopeDecision.InScope && !t.IsMissingInLatestScan);
-
-        private IQueryable<ColumnSuggestion> VisibleSuggestionsQuery(Guid organizationId, Guid dataSourceId) =>
-            _context.ColumnSuggestions.Where(s => s.OrganizationId == organizationId && s.DataSourceId == dataSourceId
-                                                  && !s.IsMissing && s.TableScope != null
-                                                  && s.TableScope.Decision == ScopeDecision.InScope
-                                                  && !s.TableScope.IsMissingInLatestScan);
+        private Task<ColumnSuggestion?> LoadSuggestionAsync(Guid organizationId, Guid id, CancellationToken cancellationToken) =>
+            _suggestions.GetActiveByIdAsync(organizationId, id, cancellationToken);
 
         private async Task<ColumnSuggestionSummary> BuildSummaryAsync(Guid organizationId, Guid dataSourceId, CancellationToken cancellationToken)
         {
-            var rows = await VisibleSuggestionsQuery(organizationId, dataSourceId)
-                .AsNoTracking()
-                .Select(s => new { s.Tier, s.Status })
-                .ToListAsync(cancellationToken);
-
-            var tables = await InScopeTablesQuery(organizationId, dataSourceId)
-                .AsNoTracking()
-                .Select(t => t.LookupKeyColumn)
-                .ToListAsync(cancellationToken);
+            var rows = await _suggestions.GetVisibleSummaryRowsAsync(organizationId, dataSourceId, cancellationToken);
+            var tables = await _tableScopes.GetInScopeLookupKeysAsync(organizationId, dataSourceId, cancellationToken);
 
             return new ColumnSuggestionSummary(
                 rows.Count,
@@ -894,29 +828,6 @@ namespace PrivacyGuard.Services
                 rows.Count(r => r.Status == SuggestionStatus.Rejected),
                 tables.Count,
                 tables.Count(string.IsNullOrWhiteSpace));
-        }
-
-        private async Task<string> ResolveDiscoveryConnectionAsync(
-            DataSourceConfig ds, ISourceConnector connector, CancellationToken cancellationToken)
-        {
-            var protectedConn = ds.EncryptedDiscoveryConnStr ?? ds.EncryptedExecutionConnStr;
-            if (string.IsNullOrWhiteSpace(protectedConn))
-                throw new InvalidOperationException("No read-only login is saved for this data source.");
-
-            string connStr;
-            try
-            {
-                connStr = _protector.Unprotect(protectedConn);
-            }
-            catch (System.Security.Cryptography.CryptographicException)
-            {
-                throw new InvalidOperationException(
-                    "The saved login can no longer be decrypted. Edit the data source and enter the password again.");
-            }
-
-            connector.Validate(connStr);
-            await _networkGuard.EnsureAllowedAsync(connector.Parse(connStr).Host, cancellationToken);
-            return connStr;
         }
 
         private static string ColumnKey(string schema, string table, string column) => $"{schema}.{table}.{column}";

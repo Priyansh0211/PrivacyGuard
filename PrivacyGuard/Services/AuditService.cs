@@ -35,6 +35,13 @@ namespace PrivacyGuard.Services
         {
             return _auditRepository.RecordAuthenticationEventAsync(userId, organizationId, actorEmail, actorRole, ipAddress, action);
         }
+
+        public Task RecordComplianceEventAsync(Guid? userId, Guid organizationId, string actorEmail, string actorRole, string? ipAddress,
+            string action, Guid complianceJobId, object details, CancellationToken cancellationToken = default)
+        {
+            return _auditRepository.RecordComplianceEventAsync(userId, organizationId, actorEmail, actorRole, ipAddress,
+                action, complianceJobId, details, cancellationToken);
+        }
     }
     
 }

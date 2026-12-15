@@ -1,7 +1,7 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.DTOs;
-using PrivacyGuard.Interfaces;
+using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Filters; // 🚨 Naya Custom Filter Import Kiya
 using System.Security.Claims;
 

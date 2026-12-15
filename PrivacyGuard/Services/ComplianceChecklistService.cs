@@ -1,6 +1,5 @@
-using Microsoft.EntityFrameworkCore;
-using PrivacyGuard.Data;
 using PrivacyGuard.DTOs;
+using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
 
@@ -12,52 +11,31 @@ namespace PrivacyGuard.Services
         private const string NeedsAttention = "NeedsAttention";
         private const string NotTracked = "NotTracked";
 
-        private readonly ApplicationDbContext _context;
+        private readonly IComplianceChecklistRepository _repository;
 
-        public ComplianceChecklistService(ApplicationDbContext context)
+        public ComplianceChecklistService(IComplianceChecklistRepository repository)
         {
-            _context = context;
+            _repository = repository;
         }
 
         public async Task<ComplianceChecklistDto> GetChecklistAsync(Guid organizationId)
         {
-            var inventoryCount = await _context.DataInventories
-                .CountAsync(item => item.OrganizationId == organizationId);
-            var publishedNoticeCount = await _context.Notices
-                .CountAsync(item => item.OrganizationId == organizationId &&
-                    item.PublishedAt != null && item.Status.ToLower() == "published");
-            var consentRecordCount = await _context.ConsentRecords
-                .CountAsync(item => item.OrganizationId == organizationId);
-            var processorCount = await _context.DataProcessors
-                .CountAsync(item => item.OrganizationId == organizationId);
-            var activeRetentionPolicyCount = await _context.RetentionPolicies
-                .CountAsync(item => item.OrganizationId == organizationId && item.IsActive);
-            var privacyRequestCount = await _context.PrivacyRequests
-                .CountAsync(item => item.OrganizationId == organizationId);
-            var openPrivacyRequestCount = await _context.PrivacyRequests
-                .CountAsync(item => item.OrganizationId == organizationId &&
-                    item.Status != PrivacyRequestStatus.Fulfilled &&
-                    item.Status != PrivacyRequestStatus.Rejected &&
-                    item.Status != PrivacyRequestStatus.Withdrawn &&
-                    item.Status != PrivacyRequestStatus.Expired);
-            var grievanceCount = await _context.Grievances
-                .CountAsync(item => item.OrganizationId == organizationId);
-            var openGrievanceCount = await _context.Grievances
-                .CountAsync(item => item.OrganizationId == organizationId &&
-                    item.Status.ToLower() != "closed" && item.Status.ToLower() != "resolved");
-            var breachCount = await _context.DataBreachIncidents
-                .CountAsync(item => item.OrganizationId == organizationId);
-            var openBreachCount = await _context.DataBreachIncidents
-                .CountAsync(item => item.OrganizationId == organizationId && item.Status.ToLower() != "closed");
-            var dpiaCount = await _context.DpiaRecords
-                .CountAsync(item => item.OrganizationId == organizationId);
-            var approvedDpiaCount = await _context.DpiaRecords
-                .CountAsync(item => item.OrganizationId == organizationId && item.Status.ToLower() == "approved");
-            var overdueDpiaCount = await _context.DpiaRecords
-                .CountAsync(item => item.OrganizationId == organizationId &&
-                    item.Status.ToLower() == "approved" && item.NextReviewDate < DateTime.UtcNow);
-            var auditEventCount = await _context.AuditLogs
-                .CountAsync(item => item.OrganizationId == organizationId);
+            var counts = await _repository.GetCountsAsync(organizationId);
+            var inventoryCount = counts.InventoryCount;
+            var publishedNoticeCount = counts.PublishedNoticeCount;
+            var consentRecordCount = counts.ConsentRecordCount;
+            var processorCount = counts.ProcessorCount;
+            var activeRetentionPolicyCount = counts.ActiveRetentionPolicyCount;
+            var privacyRequestCount = counts.PrivacyRequestCount;
+            var openPrivacyRequestCount = counts.OpenPrivacyRequestCount;
+            var grievanceCount = counts.GrievanceCount;
+            var openGrievanceCount = counts.OpenGrievanceCount;
+            var breachCount = counts.BreachCount;
+            var openBreachCount = counts.OpenBreachCount;
+            var dpiaCount = counts.DpiaCount;
+            var approvedDpiaCount = counts.ApprovedDpiaCount;
+            var overdueDpiaCount = counts.OverdueDpiaCount;
+            var auditEventCount = counts.AuditEventCount;
 
             var items = new List<ComplianceChecklistItemDto>
             {
