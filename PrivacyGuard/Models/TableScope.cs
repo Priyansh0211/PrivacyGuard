@@ -3,33 +3,6 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace PrivacyGuard.Models
 {
-    /// <summary>What Kavach's classifier thinks a table holds.</summary>
-    public enum TableCategory
-    {
-        Unknown = 0,
-        /// <summary>The table itself has personal columns (name, email, phone, DOB, IDs, ...).</summary>
-        DirectPersonal = 1,
-        /// <summary>No personal columns, but every row belongs to a person (FK or person key), e.g. library loans.</summary>
-        LinkedPersonal = 2,
-        /// <summary>No personal columns and no link to a person, e.g. a book catalogue or room list.</summary>
-        NonPersonal = 3
-    }
-
-    public enum TableSensitivity
-    {
-        Normal = 0,
-        /// <summary>Government IDs, financial, health, caste/religion or biometric columns found.</summary>
-        High = 1
-    }
-
-    /// <summary>The admin's decision. Only InScope tables go on to column mapping.</summary>
-    public enum ScopeDecision
-    {
-        Pending = 0,
-        InScope = 1,
-        OutOfScope = 2
-    }
-
     /// <summary>
     /// One table or view of a data source, as found by the last inventory scan, with Kavach's
     /// suggestion and the admin's scope decision. Holds metadata only, never row data.

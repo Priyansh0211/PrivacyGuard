@@ -14,10 +14,12 @@ namespace PrivacyGuard.Controllers
     public class RetentionPolicyController : ControllerBase
     {
         private readonly IRetentionPolicyService _retentionPolicyService;
+        private readonly IRetentionSweepService _retentionSweepService;
 
-        public RetentionPolicyController(IRetentionPolicyService retentionPolicyService)
+        public RetentionPolicyController(IRetentionPolicyService retentionPolicyService, IRetentionSweepService retentionSweepService)
         {
             _retentionPolicyService = retentionPolicyService;
+            _retentionSweepService = retentionSweepService;
         }
 
         private Guid GetOrganizationId()
@@ -167,12 +169,29 @@ namespace PrivacyGuard.Controllers
             if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
 
             var processedCount = await _retentionPolicyService.ExecuteErasureJobForOrganizationAsync(orgId);
+            var sweep = await _retentionSweepService.QueueExternalSweepsAsync(orgId);
             return Ok(new
             {
                 Message = "Retention and erasure job executed.",
                 ProcessedRecords = processedCount,
+                ExternalSweep = sweep,
                 ExecutedAtUtc = DateTime.UtcNow
             });
+        }
+
+        /// <summary>
+        /// Step 10: create RetentionSweep jobs for people already anonymized in Kavach who are still linked to
+        /// an external source (also catches the backlog from before Step 10). Jobs wait for DPO approval
+        /// unless RetentionSweep:AutoApprove is on.
+        /// </summary>
+        [HttpPost("external-sweep")]
+        [HasPermission("RetentionPolicy.Manage")]
+        public async Task<IActionResult> QueueExternalSweeps(CancellationToken ct)
+        {
+            var orgId = GetOrganizationId();
+            if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
+
+            return Ok(await _retentionSweepService.QueueExternalSweepsAsync(orgId, ct));
         }
     }
 }

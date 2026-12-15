@@ -34,5 +34,20 @@ namespace PrivacyGuard.Interfaces.Repositories
             Guid id,
             Guid organizationId,
             CancellationToken cancellationToken = default);
+
+        Task<PrincipalIdentityMap?> GetByIdAsync(
+            Guid id,
+            Guid organizationId,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>One page of all links (every organization), tracked, ordered by Id. For the one-time rehash.</summary>
+        Task<List<PrincipalIdentityMap>> GetPageForRehashAsync(
+            int skip,
+            int take,
+            CancellationToken cancellationToken = default);
+
+        Task SaveChangesAsync(CancellationToken cancellationToken = default);
+
+        void ClearTracking();
     }
 }

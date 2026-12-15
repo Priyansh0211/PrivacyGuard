@@ -1,11 +1,11 @@
 using System.Text.Json;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
-using PrivacyGuard.Connectors;
-using PrivacyGuard.Data;
+using PrivacyGuard.DTOs;
+using PrivacyGuard.Helpers;
+using PrivacyGuard.Interfaces.Connectors;
+using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
-using PrivacyGuard.Services.Inventory;
 
 namespace PrivacyGuard.Services
 {
@@ -16,9 +16,6 @@ namespace PrivacyGuard.Services
     /// </summary>
     public class SchemaSyncService : ISchemaSyncService
     {
-        // Same purpose string as DataSourceService, so the saved logins decrypt here too.
-        private const string ProtectorPurpose = "Kavach.DataSource.ConnectionStrings.v1";
-
         public const int MinIntervalHours = 1;
         public const int MaxIntervalHours = 168; // one week
 
@@ -34,32 +31,41 @@ namespace PrivacyGuard.Services
         /// <summary>First retry after a failed sync; doubles each time, never longer than the source's interval.</summary>
         private static readonly TimeSpan FirstRetryDelay = TimeSpan.FromMinutes(15);
 
-        private readonly ApplicationDbContext _context;
+        private readonly ISchemaSyncRepository _sync;
+        private readonly IDataSourceRepository _dataSources;
+        private readonly ITableScopeRepository _tableScopes;
+        private readonly IColumnSuggestionRepository _suggestionRows;
+        private readonly IMappingVersionRepository _versions;
         private readonly ITableInventoryService _inventory;
         private readonly IColumnSuggestionService _suggestions;
-        private readonly IDataProtector _protector;
+        private readonly ISourceConnectionResolver _connectionResolver;
         private readonly ISourceConnectorFactory _connectors;
-        private readonly ConnectorNetworkGuard _networkGuard;
         private readonly int _defaultIntervalHours;
         private readonly int _runRetentionDays;
         private readonly ILogger<SchemaSyncService> _logger;
 
         public SchemaSyncService(
-            ApplicationDbContext context,
+            ISchemaSyncRepository sync,
+            IDataSourceRepository dataSources,
+            ITableScopeRepository tableScopes,
+            IColumnSuggestionRepository suggestionRows,
+            IMappingVersionRepository versions,
             ITableInventoryService inventory,
             IColumnSuggestionService suggestions,
-            IDataProtectionProvider dataProtectionProvider,
+            ISourceConnectionResolver connectionResolver,
             ISourceConnectorFactory connectors,
-            ConnectorNetworkGuard networkGuard,
             IConfiguration configuration,
             ILogger<SchemaSyncService> logger)
         {
-            _context = context;
+            _sync = sync;
+            _dataSources = dataSources;
+            _tableScopes = tableScopes;
+            _suggestionRows = suggestionRows;
+            _versions = versions;
             _inventory = inventory;
             _suggestions = suggestions;
-            _protector = dataProtectionProvider.CreateProtector(ProtectorPurpose);
+            _connectionResolver = connectionResolver;
             _connectors = connectors;
-            _networkGuard = networkGuard;
             _defaultIntervalHours = Math.Clamp(
                 configuration.GetValue<int?>("SchemaSync:DefaultIntervalHours") ?? FallbackIntervalHours,
                 MinIntervalHours, MaxIntervalHours);
@@ -71,17 +77,6 @@ namespace PrivacyGuard.Services
         // Sync
         // ====================================================================================
 
-        private enum Outcome { Succeeded, Failed, Cancelled }
-
-        private sealed class RunTotals
-        {
-            public int TablesFound, NewTables, MissingTables, FlaggedForReReview;
-            public bool SuggestionsRefreshed;
-            public int NewSuggestions;
-            public int? MappingVersionNumber;
-            public int NewFindings, ResolvedFindings, OpenBlocking, OpenWarnings;
-        }
-
         public async Task<SchemaSyncResult> SyncAsync(
             Guid organizationId,
             Guid dataSourceId,
@@ -89,8 +84,7 @@ namespace PrivacyGuard.Services
             Guid? userId,
             CancellationToken cancellationToken = default)
         {
-            var ds = await _context.DataSourceConfigs.AsNoTracking()
-                .FirstOrDefaultAsync(d => d.Id == dataSourceId && d.OrganizationId == organizationId && d.IsActive, cancellationToken)
+            var ds = await _dataSources.FindActiveAsync(dataSourceId, organizationId, tracking: false, cancellationToken)
                 ?? throw new KeyNotFoundException("Data source not found.");
 
             if (ds.DbType == DataSourceDbType.Internal || !_connectors.Supports(ds.DbType))
@@ -102,29 +96,18 @@ namespace PrivacyGuard.Services
             var owner = $"sync-{Guid.NewGuid():N}";
             var claimedAt = DateTime.UtcNow;
             var leaseUntil = claimedAt.Add(LeaseDuration);
-            var claimed = await _context.DataSourceConfigs
-                .Where(d => d.Id == ds.Id && (d.SyncLeaseUntilUtc == null || d.SyncLeaseUntilUtc < claimedAt))
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(d => d.SyncLeaseOwner, owner)
-                    .SetProperty(d => d.SyncLeaseUntilUtc, leaseUntil), cancellationToken);
-            if (claimed == 0)
+            if (!await _sync.TryClaimLeaseAsync(ds.Id, owner, claimedAt, leaseUntil, cancellationToken))
                 throw new SyncAlreadyRunningException();
 
-            var totals = new RunTotals();
+            var totals = new SyncRunTotals();
             var runId = Guid.Empty;
-            var outcome = Outcome.Failed;
+            var outcome = SyncOutcome.Failed;
             string? error = null;
 
             try
             {
                 // Whoever held the lease before us is gone, so a run still marked Running was cut short.
-                await _context.SyncRuns
-                    .Where(r => r.DataSourceId == ds.Id && r.Status == SyncRunStatus.Running)
-                    .ExecuteUpdateAsync(s => s
-                        .SetProperty(r => r.Status, SyncRunStatus.Failed)
-                        .SetProperty(r => r.CompletedAtUtc, claimedAt)
-                        .SetProperty(r => r.ErrorMessage, "Interrupted: the server stopped before this run finished."),
-                        cancellationToken);
+                await _sync.MarkInterruptedRunsAsync(ds.Id, claimedAt, cancellationToken);
 
                 var run = new SyncRun
                 {
@@ -134,10 +117,7 @@ namespace PrivacyGuard.Services
                     TriggeredByUserId = userId,
                     StartedAtUtc = claimedAt
                 };
-                _context.SyncRuns.Add(run);
-                await _context.SaveChangesAsync(cancellationToken);
-                runId = run.Id;
-                _context.Entry(run).State = EntityState.Detached;
+                runId = await _sync.StartRunAsync(run, cancellationToken);
 
                 // 1. Table inventory (Step 2). Earlier scope decisions are kept by the scan itself.
                 var scan = await _inventory.ScanAsync(organizationId, ds.Id, cancellationToken);
@@ -148,9 +128,7 @@ namespace PrivacyGuard.Services
 
                 // 2. Column suggestions (Step 3), names and types only: an unattended job never reads
                 //    customer row values. Scores earlier worked out from sampled values stay as they were.
-                var hasInScope = await _context.TableScopes.AnyAsync(t =>
-                    t.DataSourceId == ds.Id && t.OrganizationId == organizationId
-                    && t.Decision == ScopeDecision.InScope && !t.IsMissingInLatestScan, cancellationToken);
+                var hasInScope = await _tableScopes.AnyInScopeAsync(organizationId, ds.Id, cancellationToken);
                 if (hasInScope)
                 {
                     var generated = await _suggestions.GenerateAsync(
@@ -160,22 +138,22 @@ namespace PrivacyGuard.Services
                 }
 
                 // The two services above saved their own work; start the drift check from a clean tracker.
-                _context.ChangeTracker.Clear();
+                _sync.ClearTracking();
 
                 // 3. Drift against the approved mapping version (Step 4).
                 await CheckDriftAsync(ds, totals, cancellationToken);
 
-                outcome = Outcome.Succeeded;
+                outcome = SyncOutcome.Succeeded;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                outcome = Outcome.Cancelled;
+                outcome = SyncOutcome.Cancelled;
                 error = "The sync was cancelled before it finished.";
                 throw;
             }
             catch (Exception ex)
             {
-                outcome = Outcome.Failed;
+                outcome = SyncOutcome.Failed;
                 error = SafeMessage(ex);
                 _logger.LogWarning(ex, "Sync failed for data source {DataSourceId}", ds.Id);
                 throw;
@@ -185,77 +163,30 @@ namespace PrivacyGuard.Services
                 await FinishAsync(ds.Id, owner, runId, outcome, error, totals);
             }
 
-            var saved = await _context.SyncRuns.AsNoTracking().FirstAsync(r => r.Id == runId, cancellationToken);
+            var saved = await _sync.GetRunAsync(runId, cancellationToken)
+                ?? throw new InvalidOperationException("The sync run record was not found.");
             var status = await GetStatusAsync(organizationId, ds.Id, cancellationToken);
             return new SchemaSyncResult(MapRun(saved), status);
         }
 
         /// <summary>Writes the run's outcome and frees the source. Never throws: a failure here only delays the next sync until the lease expires.</summary>
-        private async Task FinishAsync(Guid dataSourceId, string owner, Guid runId, Outcome outcome, string? error, RunTotals t)
+        private async Task FinishAsync(Guid dataSourceId, string owner, Guid runId, SyncOutcome outcome, string? error, SyncRunTotals t)
         {
             var now = DateTime.UtcNow;
-            var runStatus = outcome == Outcome.Succeeded ? SyncRunStatus.Succeeded : SyncRunStatus.Failed;
+            var runStatus = outcome == SyncOutcome.Succeeded ? SyncRunStatus.Succeeded : SyncRunStatus.Failed;
             var statusText = outcome switch
             {
-                Outcome.Succeeded => "Succeeded",
-                Outcome.Cancelled => "Cancelled",
+                SyncOutcome.Succeeded => "Succeeded",
+                SyncOutcome.Cancelled => "Cancelled",
                 _ => "Failed"
             };
 
             try
             {
                 if (runId != Guid.Empty)
-                {
-                    await _context.SyncRuns.Where(r => r.Id == runId).ExecuteUpdateAsync(s => s
-                        .SetProperty(r => r.Status, runStatus)
-                        .SetProperty(r => r.CompletedAtUtc, now)
-                        .SetProperty(r => r.TablesFound, t.TablesFound)
-                        .SetProperty(r => r.NewTables, t.NewTables)
-                        .SetProperty(r => r.MissingTables, t.MissingTables)
-                        .SetProperty(r => r.FlaggedForReReview, t.FlaggedForReReview)
-                        .SetProperty(r => r.SuggestionsRefreshed, t.SuggestionsRefreshed)
-                        .SetProperty(r => r.NewSuggestions, t.NewSuggestions)
-                        .SetProperty(r => r.MappingVersionNumber, t.MappingVersionNumber)
-                        .SetProperty(r => r.NewFindings, t.NewFindings)
-                        .SetProperty(r => r.ResolvedFindings, t.ResolvedFindings)
-                        .SetProperty(r => r.OpenBlocking, t.OpenBlocking)
-                        .SetProperty(r => r.OpenWarnings, t.OpenWarnings)
-                        .SetProperty(r => r.ErrorMessage, error),
-                        CancellationToken.None);
-                }
+                    await _sync.CompleteRunAsync(runId, runStatus, now, t, error, CancellationToken.None);
 
-                var source = _context.DataSourceConfigs.Where(d => d.Id == dataSourceId && d.SyncLeaseOwner == owner);
-
-                if (outcome == Outcome.Succeeded)
-                {
-                    await source.ExecuteUpdateAsync(s => s
-                        .SetProperty(d => d.LastSyncAttemptAtUtc, now)
-                        .SetProperty(d => d.LastSyncStatus, statusText)
-                        .SetProperty(d => d.ConsecutiveSyncFailures, 0)
-                        .SetProperty(d => d.SyncLeaseOwner, (string?)null)
-                        .SetProperty(d => d.SyncLeaseUntilUtc, (DateTime?)null),
-                        CancellationToken.None);
-                }
-                else if (outcome == Outcome.Failed)
-                {
-                    await source.ExecuteUpdateAsync(s => s
-                        .SetProperty(d => d.LastSyncAttemptAtUtc, now)
-                        .SetProperty(d => d.LastSyncStatus, statusText)
-                        .SetProperty(d => d.ConsecutiveSyncFailures, d => d.ConsecutiveSyncFailures + 1)
-                        .SetProperty(d => d.SyncLeaseOwner, (string?)null)
-                        .SetProperty(d => d.SyncLeaseUntilUtc, (DateTime?)null),
-                        CancellationToken.None);
-                }
-                else
-                {
-                    // Cancelled (shutdown, closed browser tab): not the source's fault, so the failure count stays.
-                    await source.ExecuteUpdateAsync(s => s
-                        .SetProperty(d => d.LastSyncAttemptAtUtc, now)
-                        .SetProperty(d => d.LastSyncStatus, statusText)
-                        .SetProperty(d => d.SyncLeaseOwner, (string?)null)
-                        .SetProperty(d => d.SyncLeaseUntilUtc, (DateTime?)null),
-                        CancellationToken.None);
-                }
+                await _sync.ReleaseLeaseAsync(dataSourceId, owner, outcome, statusText, now, CancellationToken.None);
             }
             catch (Exception ex)
             {
@@ -265,13 +196,11 @@ namespace PrivacyGuard.Services
 
         // ------------------------------------------------------------------ drift
 
-        private async Task CheckDriftAsync(DataSourceConfig ds, RunTotals totals, CancellationToken cancellationToken)
+        private async Task CheckDriftAsync(DataSourceConfig ds, SyncRunTotals totals, CancellationToken cancellationToken)
         {
             var organizationId = ds.OrganizationId;
 
-            var version = await _context.MappingVersions.AsNoTracking()
-                .FirstOrDefaultAsync(v => v.DataSourceId == ds.Id && v.OrganizationId == organizationId
-                                          && v.Status == MappingVersionStatus.Approved, cancellationToken);
+            var version = await _versions.GetByStatusAsync(organizationId, ds.Id, MappingVersionStatus.Approved, cancellationToken);
 
             var found = new List<DriftCandidate>();
 
@@ -299,8 +228,9 @@ namespace PrivacyGuard.Services
                 }
                 else
                 {
-                    var connector = _connectors.Get(ds.DbType);
-                    var connStr = await ResolveDiscoveryConnectionAsync(ds, connector, cancellationToken);
+                    var resolved = await _connectionResolver.ResolveDiscoveryAsync(ds, "Sync", cancellationToken);
+                    var connector = resolved.Connector;
+                    var connStr = resolved.ConnectionString;
 
                     List<SourceColumn> columns;
                     try
@@ -315,22 +245,11 @@ namespace PrivacyGuard.Services
 
                     var approvedAt = version.DecidedAtUtc ?? version.SubmittedAtUtc;
 
-                    var tables = await _context.TableScopes.AsNoTracking()
-                        .Where(t => t.DataSourceId == ds.Id && t.OrganizationId == organizationId)
-                        .Select(t => new DriftTableInfo(
-                            t.SchemaName, t.TableName, t.SuggestedCategory, t.Decision,
-                            t.NeedsReReview, t.IsMissingInLatestScan, t.FirstSeenAtUtc))
-                        .ToListAsync(cancellationToken);
+                    var tables = await _tableScopes.GetDriftInfoAsync(organizationId, ds.Id, cancellationToken);
 
                     // Personal-looking columns that showed up after the approval and are still waiting for a person.
-                    var openSuggestions = await _context.ColumnSuggestions.AsNoTracking()
-                        .Where(s => s.DataSourceId == ds.Id && s.OrganizationId == organizationId
-                                    && s.Status == SuggestionStatus.Open && !s.IsMissing
-                                    && s.SuggestedAction != null
-                                    && s.Tier != ConfidenceTier.Low
-                                    && s.CreatedAtUtc > approvedAt)
-                        .Select(s => new DriftSuggestionInfo(s.SchemaName, s.TableName, s.ColumnName, s.SuggestedField))
-                        .ToListAsync(cancellationToken);
+                    var openSuggestions = await _suggestionRows.GetOpenActionableCreatedAfterAsync(
+                        organizationId, ds.Id, approvedAt, cancellationToken);
 
                     found = SchemaDriftDetector.Detect(snapshot, approvedAt, columns, tables, openSuggestions);
                 }
@@ -345,7 +264,7 @@ namespace PrivacyGuard.Services
         /// approved) are closed. Only called after the schema was read successfully, so a failed run never closes anything.
         /// </summary>
         private async Task ReconcileFindingsAsync(
-            DataSourceConfig ds, MappingVersion? version, List<DriftCandidate> found, RunTotals totals, CancellationToken cancellationToken)
+            DataSourceConfig ds, MappingVersion? version, List<DriftCandidate> found, SyncRunTotals totals, CancellationToken cancellationToken)
         {
             var versionId = version?.Id ?? Guid.Empty;
             var versionNumber = version?.VersionNumber ?? 0;
@@ -356,10 +275,7 @@ namespace PrivacyGuard.Services
                 detected.TryAdd(c.Fingerprint(versionId), c);
 
             var fingerprints = detected.Keys.ToList();
-            var existing = await _context.SchemaDriftFindings
-                .Where(f => f.DataSourceId == ds.Id && f.OrganizationId == ds.OrganizationId
-                            && (f.Status != DriftFindingStatus.Resolved || fingerprints.Contains(f.Fingerprint)))
-                .ToListAsync(cancellationToken);
+            var existing = await _sync.GetFindingsForReconcileAsync(ds.OrganizationId, ds.Id, fingerprints, cancellationToken);
             var existingByFingerprint = existing.ToDictionary(f => f.Fingerprint, StringComparer.Ordinal);
 
             var active = new List<SchemaDriftFinding>();
@@ -386,7 +302,7 @@ namespace PrivacyGuard.Services
                         Fingerprint = fingerprint,
                         FirstDetectedAtUtc = now
                     };
-                    _context.SchemaDriftFindings.Add(row);
+                    _sync.AddFinding(row);
                     added++;
                 }
                 else if (row.Status == DriftFindingStatus.Resolved)
@@ -417,7 +333,7 @@ namespace PrivacyGuard.Services
 
             try
             {
-                await _context.SaveChangesAsync(cancellationToken);
+                await _sync.SaveChangesAsync(cancellationToken);
             }
             catch (DbUpdateException ex)
             {
@@ -439,18 +355,7 @@ namespace PrivacyGuard.Services
             DateTime nowUtc, int max, CancellationToken cancellationToken = default)
         {
             // A source is only synced on a schedule after a person has scanned it once and reviewed its tables.
-            var rows = await _context.DataSourceConfigs.AsNoTracking()
-                .Where(d => d.IsActive && !d.SyncPaused
-                            && d.DbType != DataSourceDbType.Internal
-                            && d.ConnectionMode == ConnectorModes.DirectTls
-                            && d.LastInventoryScanAtUtc != null
-                            && (d.SyncLeaseUntilUtc == null || d.SyncLeaseUntilUtc < nowUtc))
-                .Select(d => new
-                {
-                    d.Id, d.OrganizationId, d.DbType, d.SyncIntervalHours,
-                    d.LastSyncAttemptAtUtc, d.LastInventoryScanAtUtc, d.ConsecutiveSyncFailures
-                })
-                .ToListAsync(cancellationToken);
+            var rows = await _sync.GetSyncCandidatesAsync(nowUtc, cancellationToken);
 
             return rows
                 .Where(r => _connectors.Supports(r.DbType))
@@ -471,9 +376,7 @@ namespace PrivacyGuard.Services
         public async Task<int> PruneOldRunsAsync(CancellationToken cancellationToken = default)
         {
             var cutoff = DateTime.UtcNow.AddDays(-_runRetentionDays);
-            return await _context.SyncRuns
-                .Where(r => r.CompletedAtUtc != null && r.CompletedAtUtc < cutoff)
-                .ExecuteDeleteAsync(cancellationToken);
+            return await _sync.DeleteRunsCompletedBeforeAsync(cutoff, cancellationToken);
         }
 
         private int EffectiveInterval(int? sourceInterval) =>
@@ -509,22 +412,10 @@ namespace PrivacyGuard.Services
         {
             var ds = await LoadSourceAsync(organizationId, dataSourceId, cancellationToken);
 
-            var lastRun = await _context.SyncRuns.AsNoTracking()
-                .Where(r => r.DataSourceId == ds.Id && r.OrganizationId == organizationId)
-                .OrderByDescending(r => r.StartedAtUtc)
-                .FirstOrDefaultAsync(cancellationToken);
-
-            var approvedNumber = await _context.MappingVersions.AsNoTracking()
-                .Where(v => v.DataSourceId == ds.Id && v.OrganizationId == organizationId
-                            && v.Status == MappingVersionStatus.Approved)
-                .Select(v => (int?)v.VersionNumber)
-                .FirstOrDefaultAsync(cancellationToken);
-
-            var open = await _context.SchemaDriftFindings.AsNoTracking()
-                .Where(f => f.DataSourceId == ds.Id && f.OrganizationId == organizationId
-                            && f.Status != DriftFindingStatus.Resolved)
-                .Select(f => new { f.Severity, f.Status })
-                .ToListAsync(cancellationToken);
+            var lastRun = await _sync.GetLastRunAsync(organizationId, ds.Id, cancellationToken);
+            var approved = await _versions.GetByStatusAsync(organizationId, ds.Id, MappingVersionStatus.Approved, cancellationToken);
+            var approvedNumber = approved?.VersionNumber;
+            var open = await _sync.GetUnresolvedFindingStatesAsync(organizationId, ds.Id, cancellationToken);
 
             var blocking = open.Count(f => f.Severity == DriftSeverity.Blocking);
             var warnings = open.Count(f => f.Severity == DriftSeverity.Warning && f.Status == DriftFindingStatus.Open);
@@ -545,8 +436,7 @@ namespace PrivacyGuard.Services
             if (request.SyncIntervalHours is < MinIntervalHours or > MaxIntervalHours)
                 throw new ArgumentException($"The interval must be between {MinIntervalHours} and {MaxIntervalHours} hours.");
 
-            var ds = await _context.DataSourceConfigs
-                .FirstOrDefaultAsync(d => d.Id == dataSourceId && d.OrganizationId == organizationId && d.IsActive, cancellationToken)
+            var ds = await _dataSources.FindActiveAsync(dataSourceId, organizationId, tracking: true, cancellationToken)
                 ?? throw new KeyNotFoundException("Data source not found.");
 
             if (ds.DbType == DataSourceDbType.Internal)
@@ -555,7 +445,7 @@ namespace PrivacyGuard.Services
             ds.SyncPaused = !request.SyncEnabled;
             ds.SyncIntervalHours = request.SyncIntervalHours;
             ds.UpdatedAtUtc = DateTime.UtcNow;
-            await _context.SaveChangesAsync(cancellationToken);
+            await _sync.SaveChangesAsync(cancellationToken);
 
             return BuildSettings(ds);
         }
@@ -565,11 +455,7 @@ namespace PrivacyGuard.Services
         {
             await LoadSourceAsync(organizationId, dataSourceId, cancellationToken);
 
-            var rows = await _context.SyncRuns.AsNoTracking()
-                .Where(r => r.DataSourceId == dataSourceId && r.OrganizationId == organizationId)
-                .OrderByDescending(r => r.StartedAtUtc)
-                .Take(Math.Clamp(take, 1, 100))
-                .ToListAsync(cancellationToken);
+            var rows = await _sync.ListRunsAsync(organizationId, dataSourceId, Math.Clamp(take, 1, 100), cancellationToken);
 
             return rows.Select(MapRun).ToList();
         }
@@ -583,18 +469,7 @@ namespace PrivacyGuard.Services
         {
             await LoadSourceAsync(organizationId, dataSourceId, cancellationToken);
 
-            var q = _context.SchemaDriftFindings.AsNoTracking()
-                .Where(f => f.DataSourceId == dataSourceId && f.OrganizationId == organizationId);
-            if (!includeResolved)
-                q = q.Where(f => f.Status != DriftFindingStatus.Resolved);
-
-            var rows = await q
-                .OrderByDescending(f => f.Severity)
-                .ThenBy(f => f.Status)
-                .ThenBy(f => f.SchemaName)
-                .ThenBy(f => f.TableName)
-                .ThenBy(f => f.ColumnName)
-                .ToListAsync(cancellationToken);
+            var rows = await _sync.GetFindingsAsync(organizationId, dataSourceId, includeResolved, cancellationToken);
 
             return new DriftListResponse(
                 rows.Count(f => f.Severity == DriftSeverity.Blocking && f.Status != DriftFindingStatus.Resolved),
@@ -605,8 +480,7 @@ namespace PrivacyGuard.Services
         public async Task<DriftFindingResponse?> AcknowledgeAsync(
             Guid organizationId, Guid findingId, Guid? userId, string? note, CancellationToken cancellationToken = default)
         {
-            var finding = await _context.SchemaDriftFindings
-                .FirstOrDefaultAsync(f => f.Id == findingId && f.OrganizationId == organizationId, cancellationToken);
+            var finding = await _sync.GetFindingForUpdateAsync(organizationId, findingId, cancellationToken);
             if (finding == null) return null;
 
             if (finding.Severity == DriftSeverity.Blocking)
@@ -625,18 +499,14 @@ namespace PrivacyGuard.Services
             finding.AcknowledgedByUserId = userId;
             finding.AcknowledgedAtUtc = DateTime.UtcNow;
             finding.AcknowledgeNote = cleaned;
-            await _context.SaveChangesAsync(cancellationToken);
+            await _sync.SaveChangesAsync(cancellationToken);
             return MapFinding(finding);
         }
 
         public async Task<List<DriftFindingResponse>> GetBlockingFindingsAsync(
             Guid organizationId, Guid dataSourceId, CancellationToken cancellationToken = default)
         {
-            var rows = await _context.SchemaDriftFindings.AsNoTracking()
-                .Where(f => f.DataSourceId == dataSourceId && f.OrganizationId == organizationId
-                            && f.Severity == DriftSeverity.Blocking && f.Status != DriftFindingStatus.Resolved)
-                .OrderBy(f => f.SchemaName).ThenBy(f => f.TableName).ThenBy(f => f.ColumnName)
-                .ToListAsync(cancellationToken);
+            var rows = await _sync.GetBlockingFindingsAsync(organizationId, dataSourceId, cancellationToken);
             return rows.Select(MapFinding).ToList();
         }
 
@@ -646,34 +516,8 @@ namespace PrivacyGuard.Services
 
         private async Task<DataSourceConfig> LoadSourceAsync(
             Guid organizationId, Guid dataSourceId, CancellationToken cancellationToken) =>
-            await _context.DataSourceConfigs.AsNoTracking()
-                .FirstOrDefaultAsync(d => d.Id == dataSourceId && d.OrganizationId == organizationId && d.IsActive, cancellationToken)
+            await _dataSources.FindActiveAsync(dataSourceId, organizationId, tracking: false, cancellationToken)
             ?? throw new KeyNotFoundException("Data source not found.");
-
-        // Same steps as TableInventoryService / ColumnSuggestionService: decrypt the saved read-only login,
-        // validate it, and check the host against the network guard before connecting.
-        private async Task<string> ResolveDiscoveryConnectionAsync(
-            DataSourceConfig ds, ISourceConnector connector, CancellationToken cancellationToken)
-        {
-            var protectedConn = ds.EncryptedDiscoveryConnStr ?? ds.EncryptedExecutionConnStr;
-            if (string.IsNullOrWhiteSpace(protectedConn))
-                throw new InvalidOperationException("No read-only login is saved for this data source.");
-
-            string connStr;
-            try
-            {
-                connStr = _protector.Unprotect(protectedConn);
-            }
-            catch (System.Security.Cryptography.CryptographicException)
-            {
-                throw new InvalidOperationException(
-                    "The saved login can no longer be decrypted. Edit the data source and enter the password again.");
-            }
-
-            connector.Validate(connStr);
-            await _networkGuard.EnsureAllowedAsync(connector.Parse(connStr).Host, cancellationToken);
-            return connStr;
-        }
 
         /// <summary>
         /// What is stored on the run and shown to people. The scan and suggestion services already turn driver

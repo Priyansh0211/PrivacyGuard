@@ -1,7 +1,7 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using PrivacyGuard.Data;
-using PrivacyGuard.Interfaces;
 using PrivacyGuard.Interfaces.Repositories;
+using PrivacyGuard.DTOs;
 using PrivacyGuard.Models;
 
 namespace PrivacyGuard.Repositories
@@ -66,6 +66,15 @@ namespace PrivacyGuard.Repositories
             return await _context.OrgUnits
                 .AsNoTracking()
                 .FirstOrDefaultAsync(o => o.Id == orgUnitId && o.OrganizationId == organizationId && o.IsActive);
+        }
+
+        public async Task<UserOrgUnitInfo?> GetLiveOrgUnitAsync(Guid userId, Guid organizationId)
+        {
+            return await _context.Users
+                .AsNoTracking()
+                .Where(u => u.UserId == userId && u.OrganizationId == organizationId && u.IsActive)
+                .Select(u => new UserOrgUnitInfo(u.OrgUnitId, u.OrgUnit != null ? u.OrgUnit.Name : null))
+                .FirstOrDefaultAsync();
         }
     }
 }

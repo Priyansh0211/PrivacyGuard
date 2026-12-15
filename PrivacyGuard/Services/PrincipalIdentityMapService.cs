@@ -1,12 +1,8 @@
-﻿using System.Security.Cryptography;
-using System.Text;
-using Microsoft.AspNetCore.DataProtection;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
-using PrivacyGuard.Data;
+﻿using Microsoft.AspNetCore.DataProtection;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
+using PrivacyGuard.DTOs;
 
 namespace PrivacyGuard.Services
 {
@@ -15,25 +11,23 @@ namespace PrivacyGuard.Services
         private const string ProtectorPurpose = "Kavach.PrincipalIdentityMap.ExternalKey.v1";
 
         private readonly IPrincipalIdentityMapRepository _repository;
-        private readonly ApplicationDbContext _context;
+        private readonly IDataPrincipalRepository _principals;
+        private readonly IDataSourceRepository _dataSources;
         private readonly IDataProtector _protector;
-        private readonly byte[] _hmacKeyBytes;
+        private readonly IIdentityKeyHasher _hasher;
 
         public PrincipalIdentityMapService(
             IPrincipalIdentityMapRepository repository,
-            ApplicationDbContext context,
+            IDataPrincipalRepository principals,
+            IDataSourceRepository dataSources,
             IDataProtectionProvider dataProtectionProvider,
-            IConfiguration configuration)
+            IIdentityKeyHasher hasher)
         {
             _repository = repository;
-            _context = context;
+            _principals = principals;
+            _dataSources = dataSources;
             _protector = dataProtectionProvider.CreateProtector(ProtectorPurpose);
-
-            var configuredSecret = configuration["ConnectorSecurity:IdentityHmacSecret"]
-                ?? configuration["Jwt:Key"]
-                ?? "Kavach-Default-Identity-Hmac-Key-Change-In-Production";
-
-            _hmacKeyBytes = SHA256.HashData(Encoding.UTF8.GetBytes(configuredSecret));
+            _hasher = hasher;
         }
 
         public async Task<PrincipalIdentityMapResponse> LinkAsync(
@@ -44,21 +38,14 @@ namespace PrivacyGuard.Services
             if (string.IsNullOrWhiteSpace(request.ExternalKey))
                 throw new ArgumentException("ExternalKey is required.");
 
-            var principalExists = await _context.DataPrincipals
-                .AsNoTracking()
-                .AnyAsync(p => p.DataPrincipalId == request.DataPrincipalId && p.OrganizationId == organizationId,
-                    cancellationToken);
+            var principalExists = await _principals.ExistsAsync(request.DataPrincipalId, organizationId, cancellationToken);
             if (!principalExists)
                 throw new KeyNotFoundException("DataPrincipal not found in your organization.");
 
-            var ds = await _context.DataSourceConfigs
-                .AsNoTracking()
-                .FirstOrDefaultAsync(d => d.Id == request.DataSourceId && d.OrganizationId == organizationId && d.IsActive,
-                    cancellationToken)
+            var ds = await _dataSources.FindActiveAsync(request.DataSourceId, organizationId, tracking: false, cancellationToken)
                 ?? throw new KeyNotFoundException("DataSource not found in your organization.");
 
-            var normalizedKey = NormalizeExternalKey(request.ExternalKey);
-            var hmacHash = ComputeHmacHash(organizationId, request.DataSourceId, normalizedKey);
+            var hmacHash = _hasher.ComputeHash(organizationId, request.DataSourceId, request.ExternalKey);
 
             var existingByHash = await _repository.GetByExternalKeyHashAsync(
                 request.DataSourceId, organizationId, hmacHash, cancellationToken);
@@ -75,12 +62,14 @@ namespace PrivacyGuard.Services
                 OrganizationId = organizationId,
                 DataPrincipalId = request.DataPrincipalId,
                 DataSourceId = request.DataSourceId,
-                EncryptedExternalKey = _protector.Protect(normalizedKey),
+                // Keep the key exactly as the source stores it: PostgreSQL compares text with case, so an
+                // upper-cased copy would make erasure find nothing. The hash stays case-insensitive.
+                EncryptedExternalKey = _protector.Protect(request.ExternalKey.Trim()),
                 ExternalKeyHmacHash = hmacHash
             };
 
             var created = await _repository.CreateAsync(entity, cancellationToken);
-            return MapToResponse(created, ds.SourceName, MaskKey(normalizedKey));
+            return MapToResponse(created, ds.SourceName, MaskKey(request.ExternalKey.Trim()));
         }
 
         public async Task<List<PrincipalIdentityMapResponse>> GetByPrincipalAsync(
@@ -116,8 +105,7 @@ namespace PrivacyGuard.Services
             if (string.IsNullOrWhiteSpace(externalKey))
                 return null;
 
-            var normalizedKey = NormalizeExternalKey(externalKey);
-            var hmacHash = ComputeHmacHash(organizationId, dataSourceId, normalizedKey);
+            var hmacHash = _hasher.ComputeHash(organizationId, dataSourceId, externalKey);
 
             var map = await _repository.GetByExternalKeyHashAsync(
                 dataSourceId, organizationId, hmacHash, cancellationToken);
@@ -137,9 +125,7 @@ namespace PrivacyGuard.Services
             Guid organizationId,
             CancellationToken cancellationToken = default)
         {
-            var items = await _context.PrincipalIdentityMaps
-                .AsNoTracking()
-                .FirstOrDefaultAsync(p => p.Id == id && p.OrganizationId == organizationId, cancellationToken);
+            var items = await _repository.GetByIdAsync(id, organizationId, cancellationToken);
 
             if (items == null)
                 return null;
@@ -155,15 +141,44 @@ namespace PrivacyGuard.Services
             return await _repository.DeleteAsync(id, organizationId, cancellationToken);
         }
 
-        private static string NormalizeExternalKey(string key) =>
-            key.Trim().ToUpperInvariant();
-
-        private string ComputeHmacHash(Guid organizationId, Guid dataSourceId, string normalizedKey)
+        public async Task<List<string>> GetExternalKeysAsync(
+            Guid organizationId, Guid dataPrincipalId, Guid dataSourceId, CancellationToken cancellationToken = default)
         {
-            var payload = $"{organizationId:D}:{dataSourceId:D}:{normalizedKey}";
-            using var hmac = new HMACSHA256(_hmacKeyBytes);
-            var hashBytes = hmac.ComputeHash(Encoding.UTF8.GetBytes(payload));
-            return Convert.ToHexString(hashBytes).ToLowerInvariant();
+            var maps = await _repository.GetByPrincipalAsync(dataPrincipalId, organizationId, cancellationToken);
+            return maps
+                .Where(m => m.DataSourceId == dataSourceId)
+                .Select(m => _protector.Unprotect(m.EncryptedExternalKey))
+                .Where(k => !string.IsNullOrWhiteSpace(k))
+                .ToList();
+        }
+
+        public async Task<(int Checked, int Updated)> RehashAllAsync(CancellationToken cancellationToken = default)
+        {
+            const int pageSize = 500;
+            int checkedCount = 0, updatedCount = 0, skip = 0;
+
+            while (true)
+            {
+                var page = await _repository.GetPageForRehashAsync(skip, pageSize, cancellationToken);
+                if (page.Count == 0) break;
+
+                foreach (var map in page)
+                {
+                    checkedCount++;
+                    var key = _protector.Unprotect(map.EncryptedExternalKey);
+                    var hash = _hasher.ComputeHash(map.OrganizationId, map.DataSourceId, key);
+                    if (hash == map.ExternalKeyHmacHash) continue;
+
+                    map.ExternalKeyHmacHash = hash;
+                    updatedCount++;
+                }
+
+                await _repository.SaveChangesAsync(cancellationToken);
+                _repository.ClearTracking();
+                skip += page.Count;
+            }
+
+            return (checkedCount, updatedCount);
         }
 
         private static string MaskKey(string key)

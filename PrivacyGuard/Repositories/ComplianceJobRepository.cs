@@ -161,5 +161,7 @@ namespace PrivacyGuard.Repositories
             await _context.SaveChangesAsync(cancellationToken);
             return step;
         }
+
+        public void ClearTracking() => _context.ChangeTracker.Clear();
     }
 }

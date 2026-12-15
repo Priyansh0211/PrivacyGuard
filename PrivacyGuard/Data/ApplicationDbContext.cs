@@ -108,6 +108,85 @@ namespace PrivacyGuard.Data
             }
         }
 
+        // Personal data ya legal evidence ki file kisne, kab download ki: hash chain mein ek entry.
+        private static readonly HashSet<string> ComplianceAuditActions = new(StringComparer.Ordinal)
+        {
+            "DsarExportDownloaded",
+            "ErasureCertificateDownloaded"
+        };
+
+        public async Task RecordComplianceEventAsync(
+            Guid? userId,
+            Guid organizationId,
+            string actorEmail,
+            string actorRole,
+            string? ipAddress,
+            string action,
+            Guid complianceJobId,
+            object details,
+            CancellationToken cancellationToken = default)
+        {
+            if (!ComplianceAuditActions.Contains(action))
+            {
+                throw new ArgumentException("Compliance audit action must be DsarExportDownloaded or ErasureCertificateDownloaded.", nameof(action));
+            }
+
+            var transaction = Database.CurrentTransaction;
+            var ownsTransaction = transaction == null;
+
+            if (ownsTransaction)
+            {
+                transaction = await Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+            }
+
+            try
+            {
+                var timestamp = DateTime.UtcNow;
+                var auditLog = new AuditLog
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = userId,
+                    OrganizationId = organizationId,
+                    ActorEmail = actorEmail,
+                    ActorRole = actorRole,
+                    IpAddress = ipAddress ?? "Unknown",
+                    TableName = "ComplianceJobs",
+                    ActionType = action == "DsarExportDownloaded"
+                        ? "compliance.dsar_export_downloaded"
+                        : "compliance.erasure_certificate_downloaded",
+                    PrimaryKey = JsonSerializer.Serialize(new { Id = complianceJobId }),
+                    NewValues = JsonSerializer.Serialize(details),
+                    Outcome = "Success",
+                    Timestamp = timestamp
+                };
+
+                ApplyHashChaining(auditLog, new Dictionary<Guid, AuditLog>());
+                AuditLogs.Add(auditLog);
+                await base.SaveChangesAsync(cancellationToken);
+
+                if (ownsTransaction)
+                {
+                    await transaction!.CommitAsync(cancellationToken);
+                }
+            }
+            catch
+            {
+                if (ownsTransaction)
+                {
+                    await transaction!.RollbackAsync(cancellationToken);
+                }
+
+                throw;
+            }
+            finally
+            {
+                if (ownsTransaction)
+                {
+                    await transaction!.DisposeAsync();
+                }
+            }
+        }
+
         public DbSet<Organization> Organizations { get; set; }
         public DbSet<User> Users { get; set; }
         public DbSet<PrivacyRequest> PrivacyRequests { get; set; }

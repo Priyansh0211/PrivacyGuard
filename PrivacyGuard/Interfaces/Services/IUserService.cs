@@ -2,7 +2,7 @@
 
 
 
-namespace PrivacyGuard.Interfaces
+namespace PrivacyGuard.Interfaces.Services
 {
     public interface IUserService
     {

@@ -201,5 +201,20 @@ namespace PrivacyGuard.Repositories
         {
             return await _context.Users.AnyAsync(u => u.UserId == userId && u.OrganizationId == organizationId);
         }
+
+        public async Task<bool> RoleHasPermissionOutsideUserAsync(Guid roleId, Guid userId)
+        {
+            var rolePermissionIds = _context.RolePermissions
+                .Where(rp => rp.RoleId == roleId)
+                .Select(rp => rp.PermissionId);
+
+            var userPermissionIds =
+                from u in _context.Users
+                where u.UserId == userId
+                join rp in _context.RolePermissions on u.RoleId equals rp.RoleId
+                select rp.PermissionId;
+
+            return await rolePermissionIds.Except(userPermissionIds).AnyAsync();
+        }
     }
 }

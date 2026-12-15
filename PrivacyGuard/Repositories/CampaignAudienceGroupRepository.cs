@@ -84,6 +84,21 @@ namespace PrivacyGuard.Repositories
             return await GetByIdAsync(groupId, organizationId);
         }
 
+        public async Task<bool> NameExistsAsync(Guid organizationId, string normalizedName, Guid? excludedGroupId)
+        {
+            return await _dbContext.CampaignAudienceGroups.AnyAsync(group =>
+                group.OrganizationId == organizationId &&
+                group.Name.ToLower() == normalizedName &&
+                (!excludedGroupId.HasValue || group.GroupId != excludedGroupId.Value));
+        }
+
+        public async Task<bool> MemberExistsAsync(Guid organizationId, Guid memberId, string userType)
+        {
+            return userType == "InternalUser"
+                ? await _dbContext.Users.AnyAsync(user => user.UserId == memberId && user.OrganizationId == organizationId && user.IsActive)
+                : await _dbContext.DataPrincipals.AnyAsync(principal => principal.DataPrincipalId == memberId && principal.OrganizationId == organizationId);
+        }
+
         public async Task<bool> DeleteAsync(Guid groupId, Guid organizationId)
         {
             var group = await _dbContext.CampaignAudienceGroups

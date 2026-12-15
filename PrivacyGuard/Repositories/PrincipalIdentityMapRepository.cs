@@ -94,5 +94,34 @@ namespace PrivacyGuard.Repositories
             await _context.SaveChangesAsync(cancellationToken);
             return true;
         }
+
+        public async Task<List<PrincipalIdentityMap>> GetPageForRehashAsync(
+            int skip,
+            int take,
+            CancellationToken cancellationToken = default)
+        {
+            return await _context.PrincipalIdentityMaps
+                .OrderBy(p => p.Id)
+                .Skip(skip)
+                .Take(take)
+                .ToListAsync(cancellationToken);
+        }
+
+        public async Task SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+
+        public void ClearTracking() => _context.ChangeTracker.Clear();
+
+        public async Task<PrincipalIdentityMap?> GetByIdAsync(
+            Guid id,
+            Guid organizationId,
+            CancellationToken cancellationToken = default)
+        {
+            return await _context.PrincipalIdentityMaps
+                .AsNoTracking()
+                .FirstOrDefaultAsync(p => p.Id == id && p.OrganizationId == organizationId, cancellationToken);
+        }
     }
 }

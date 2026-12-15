@@ -1,5 +1,6 @@
 ﻿using PrivacyGuard.DTOs;
-using PrivacyGuard.Interfaces;
+using PrivacyGuard.Interfaces.Services;
+using PrivacyGuard.Interfaces.Repositories;
 
 namespace PrivacyGuard.Services
 {

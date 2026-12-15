@@ -1,7 +1,7 @@
 ﻿using PrivacyGuard.DTOs;
 using PrivacyGuard.Models;
 
-namespace PrivacyGuard.Interfaces
+namespace PrivacyGuard.Interfaces.Repositories
 {
     
     public interface IDpiaRepository

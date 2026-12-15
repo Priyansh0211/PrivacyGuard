@@ -1,6 +1,6 @@
 @PrivacyGuard_HostAddress = http://localhost:5002
 
-GET {{PrivacyGuard_HostAddress}}/weatherforecast/
+GET {{PrivacyGuard_HostAddress}}/api/auth/me
 Accept: application/json
 
 ###
