@@ -1,6 +1,8 @@
 using System.Data;
 using Microsoft.Data.SqlClient;
 using PrivacyGuard.Models;
+using PrivacyGuard.DTOs;
+using PrivacyGuard.Interfaces.Connectors;
 
 namespace PrivacyGuard.Connectors
 {
@@ -215,6 +217,51 @@ JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id 
 
             await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
             return await ConnectorText.ReadSampleAsync(reader, columnNames, cancellationToken);
+        }
+
+        public async Task<List<string>> FindLookupKeysAsync(
+            string connectionString, string schemaName, string tableName, string keyColumn, string matchColumn,
+            IReadOnlyList<object> values, bool ignoreCase, int maxKeys, CancellationToken cancellationToken)
+        {
+            if (values.Count == 0) return new List<string>();
+
+            await using var conn = new SqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+
+            // Case-insensitive collations (the SQL Server default) already ignore case, and keep the index usable.
+            var names = values.Select((_, i) => "@v" + i).ToList();
+            var sql = $"SELECT DISTINCT TOP (@max) {Quote(keyColumn)} FROM {Quote(schemaName)}.{Quote(tableName)} " +
+                      $"WHERE {Quote(matchColumn)} IN ({string.Join(", ", names)}) AND {Quote(keyColumn)} IS NOT NULL;";
+            await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 30 };
+            cmd.Parameters.AddWithValue("@max", Math.Clamp(maxKeys, 1, 50));
+            for (var i = 0; i < values.Count; i++)
+                cmd.Parameters.AddWithValue(names[i], values[i]);
+
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            return await ConnectorText.ReadKeysAsync(reader, cancellationToken);
+        }
+
+        public async Task<List<Dictionary<string, string?>>> ReadRowsByKeyAsync(
+            string connectionString, string schemaName, string tableName, string keyColumn,
+            IReadOnlyList<string> columns, IReadOnlyList<string> keyValues, int maxRows, CancellationToken cancellationToken)
+        {
+            if (keyValues.Count == 0 || columns.Count == 0) return new List<Dictionary<string, string?>>();
+
+            await using var conn = new SqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+
+            // nvarchar parameter: SQL Server converts it to the key column's type (int, varchar...) itself.
+            var names = keyValues.Select((_, i) => "@k" + i).ToList();
+            var select = string.Join(", ", columns.Select(Quote));
+            var sql = $"SELECT TOP (@max) {select} FROM {Quote(schemaName)}.{Quote(tableName)} " +
+                      $"WHERE {Quote(keyColumn)} IN ({string.Join(", ", names)});";
+            await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 60 };
+            cmd.Parameters.AddWithValue("@max", Math.Clamp(maxRows, 1, 100000));
+            for (var i = 0; i < keyValues.Count; i++)
+                cmd.Parameters.AddWithValue(names[i], keyValues[i]);
+
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            return await ConnectorText.ReadRowsAsync(reader, cancellationToken);
         }
 
         private static string Quote(string name) => "[" + name.Replace("]", "]]") + "]";

@@ -3,19 +3,6 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace PrivacyGuard.Models
 {
-    public enum MappingVersionStatus
-    {
-        /// <summary>Submitted by the admin, waiting for the DPO. At most one per data source.</summary>
-        PendingApproval = 0,
-        /// <summary>The version erasure jobs run on. At most one per data source.</summary>
-        Approved = 1,
-        Rejected = 2,
-        /// <summary>Was approved once; a newer approved version replaced it.</summary>
-        Superseded = 3,
-        /// <summary>Taken back by the admin before the DPO decided.</summary>
-        Withdrawn = 4
-    }
-
     /// <summary>
     /// A frozen copy of a data source's column mappings (Step 4). Admins keep editing the live
     /// SchemaFieldMappings; erasure jobs run only on the approved snapshot, so what the DPO signed

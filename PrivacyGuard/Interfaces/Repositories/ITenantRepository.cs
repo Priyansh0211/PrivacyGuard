@@ -11,6 +11,7 @@ namespace PrivacyGuard.Interfaces.Repositories
         Task UpdateUserAsync(User user);
         Task UpdateDataPrincipalAsync(DataPrincipal dataPrincipal);
         Task<bool> IsOrganizationActiveAsync(Guid organizationId);
+        Task<string?> GetOrganizationNameAsync(Guid organizationId);
         Task<List<string>> GetPermissionsByRoleIdAsync(Guid? roleId);
         Task<List<RoleDropdownDto>> GetRolesForDropdownAsync(Guid organizationId);
         Task<User> getCheck(string AdminEmail, string OrganizationName);

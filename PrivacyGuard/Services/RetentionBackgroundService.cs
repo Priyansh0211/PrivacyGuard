@@ -62,6 +62,10 @@ namespace PrivacyGuard.Services
 
                 var processed = await retentionService.ExecuteDailyErasureJobAsync();
                 _logger.LogInformation("Daily retention job completed. Processed records: {Count}", processed);
+
+                // Step 10: the same people in the external sources (ERP, HIS...) get a RetentionSweep job.
+                var sweepService = scope.ServiceProvider.GetRequiredService<IRetentionSweepService>();
+                await sweepService.QueueExternalSweepsAsync(null, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

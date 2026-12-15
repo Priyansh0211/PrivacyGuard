@@ -82,6 +82,20 @@ namespace PrivacyGuard.Repositories
                     cancellationToken);
         }
 
+        public async Task<SchemaFieldMapping?> FindActiveColumnAsync(
+            Guid organizationId,
+            Guid dataSourceId,
+            string schemaName,
+            string tableName,
+            string columnName,
+            CancellationToken cancellationToken = default)
+        {
+            return await _context.SchemaFieldMappings.FirstOrDefaultAsync(m =>
+                m.DataSourceId == dataSourceId && m.OrganizationId == organizationId && m.IsActive
+                && m.SchemaName == schemaName && m.TableName == tableName && m.ColumnName == columnName,
+                cancellationToken);
+        }
+
         public async Task<SchemaFieldMapping> CreateAsync(
             SchemaFieldMapping entity,
             CancellationToken cancellationToken = default)
@@ -116,6 +130,21 @@ namespace PrivacyGuard.Repositories
             entity.IsActive = false;
             await _context.SaveChangesAsync(cancellationToken);
             return true;
+        }
+
+        public async Task<List<SchemaFieldMapping>> GetActiveByOrganizationAsync(
+            Guid organizationId,
+            bool excludeExempt,
+            CancellationToken cancellationToken = default)
+        {
+            var query = _context.SchemaFieldMappings
+                .AsNoTracking()
+                .Where(m => m.OrganizationId == organizationId && m.IsActive);
+
+            if (excludeExempt)
+                query = query.Where(m => !m.IsExemptFromErasure);
+
+            return await query.ToListAsync(cancellationToken);
         }
     }
 }

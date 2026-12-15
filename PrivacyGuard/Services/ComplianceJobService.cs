@@ -1,29 +1,20 @@
-﻿using System.Data;
-using System.Net;
-using System.Net.Sockets;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
-using System.Text.RegularExpressions;
+﻿using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.Data.SqlClient;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using PrivacyGuard.Connectors;
-using PrivacyGuard.Data;
+using PrivacyGuard.Interfaces.Connectors;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
 using Microsoft.Extensions.Logging;
 using PrivacyGuard.Helpers;
+using PrivacyGuard.DTOs;
 
 namespace PrivacyGuard.Services
 {
     public class ComplianceJobService : IComplianceJobService
     {
         private const string ConnProtectorPurpose = "Kavach.DataSource.ConnectionStrings.v1";
-        private const string KeyProtectorPurpose = "Kavach.PrincipalIdentityMap.ExternalKey.v1";
-        private static readonly Regex SqlIdentRegex = new(@"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.Compiled);
         private static readonly TimeSpan[] BackoffSchedule =
         {
             TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(10),
@@ -34,36 +25,50 @@ namespace PrivacyGuard.Services
         private readonly TimeSpan _leaseDuration;
         private readonly IComplianceJobRepository _jobRepository;
         private readonly ILegalHoldService _legalHoldService;
-        private readonly ApplicationDbContext _context;
+        private readonly IDataSourceRepository _dataSources;
+        private readonly ISchemaFieldMappingRepository _mappingRepository;
+        private readonly IPrincipalIdentityMapService _identityMaps;
+        private readonly IDsarExportService _dsarExport;
         private readonly IDataProtector _connProtector;
-        private readonly IDataProtector _keyProtector;
-        private readonly byte[] _hmacKeyBytes;
         private readonly int _chunkSize;
         private readonly int _commandTimeoutSeconds;
         private readonly ConnectorNetworkGuard _networkGuard;
         private readonly IMappingVersionService _mappingVersions;
+        private readonly IErasureGateService _erasureGate;
+        private readonly IErasureExecutorFactory _erasureExecutors;
+        private readonly ISourceConnectorFactory _connectors;
+        private readonly IIdentityLinkingService _identityLinking;
+        private readonly IDataPrincipalRepository _principals;
+        private readonly bool _checkIdentityDuringDryRun;
 
-        public ComplianceJobService(IComplianceJobRepository jobRepository,ILegalHoldService legalHoldService,ApplicationDbContext context,
+        public ComplianceJobService(IComplianceJobRepository jobRepository,ILegalHoldService legalHoldService,
+            IDataSourceRepository dataSources, ISchemaFieldMappingRepository mappingRepository, IPrincipalIdentityMapService identityMaps,
+            IDsarExportService dsarExport,
             IDataProtectionProvider dataProtectionProvider,IConfiguration configuration, ILogger<ComplianceJobService> logger,
-            ConnectorNetworkGuard networkGuard, IMappingVersionService mappingVersions)
+            ConnectorNetworkGuard networkGuard, IMappingVersionService mappingVersions, IErasureGateService erasureGate,
+            IErasureExecutorFactory erasureExecutors, ISourceConnectorFactory connectors, IIdentityLinkingService identityLinking,
+            IDataPrincipalRepository principals)
         {
+            _principals = principals;
+            _identityLinking = identityLinking;
+            _checkIdentityDuringDryRun = configuration.GetValue<bool?>("IdentityLinking:CheckDuringDryRun") ?? true;
+            _erasureExecutors = erasureExecutors;
+            _connectors = connectors;
+            _erasureGate = erasureGate;
             _networkGuard = networkGuard;
             _mappingVersions = mappingVersions;
             _jobRepository = jobRepository;
             _legalHoldService = legalHoldService;
-            _context = context;
+            _dataSources = dataSources;
+            _mappingRepository = mappingRepository;
+            _identityMaps = identityMaps;
+            _dsarExport = dsarExport;
             _connProtector = dataProtectionProvider.CreateProtector(ConnProtectorPurpose);
-            _keyProtector = dataProtectionProvider.CreateProtector(KeyProtectorPurpose);
             _logger = logger;
             _maxAttempts = Math.Clamp(configuration.GetValue<int?>("ConnectorJobs:MaxAttempts") ?? 5, 1, 10);
             _leaseDuration = TimeSpan.FromMinutes(Math.Clamp(configuration.GetValue<int?>("ConnectorJobs:LeaseMinutes") ?? 10, 1, 60));
             _chunkSize = Math.Clamp(configuration.GetValue<int?>("ConnectorJobs:ChunkSize") ?? 5000, 100, 50000);
             _commandTimeoutSeconds = Math.Clamp(configuration.GetValue<int?>("ConnectorJobs:CommandTimeoutSeconds") ?? 120, 10, 900);
-            
-            var configuredSecret = configuration["ConnectorSecurity:IdentityHmacSecret"]
-                ?? configuration["Jwt:Key"]
-                ?? "Kavach-Default-Identity-Hmac-Key-Change-In-Production";
-            _hmacKeyBytes = SHA256.HashData(Encoding.UTF8.GetBytes(configuredSecret));
         }
 
         public async Task<ComplianceJobResponse> CreateAndDryRunAsync(Guid organizationId,CreateComplianceJobRequest request,
@@ -71,9 +76,11 @@ namespace PrivacyGuard.Services
         {
             if (string.IsNullOrWhiteSpace(request.IdempotencyKey))
                 throw new ArgumentException("IdempotencyKey is required.");
-            if (request.JobType is not (ComplianceJobType.Erasure or ComplianceJobType.RetentionSweep))
+            if (request.JobType is not (ComplianceJobType.Erasure or ComplianceJobType.RetentionSweep or ComplianceJobType.DsarExport))
                 throw new InvalidOperationException(
-                    $"Job type '{request.JobType}' is not supported yet. Only Erasure and RetentionSweep are available.");
+                    $"Job type '{request.JobType}' is not supported yet. Only Erasure, RetentionSweep and DsarExport are available.");
+            if (request.JobType == ComplianceJobType.DsarExport && !request.DataPrincipalId.HasValue)
+                throw new ArgumentException("A DSAR export needs DataPrincipalId.");
 
             var existing = await _jobRepository.GetByIdempotencyKeyAsync(
                 request.IdempotencyKey.Trim(), organizationId, cancellationToken);
@@ -82,37 +89,28 @@ namespace PrivacyGuard.Services
 
             if (request.DataPrincipalId.HasValue)
             {
-                var principalExists = await _context.DataPrincipals
-                    .AsNoTracking()
-                    .AnyAsync(p => p.DataPrincipalId == request.DataPrincipalId.Value
-                                   && p.OrganizationId == organizationId,
-                        cancellationToken);
+                var principalExists = await _principals.ExistsAsync(request.DataPrincipalId.Value, organizationId, cancellationToken);
                 if (!principalExists)
                     throw new KeyNotFoundException("DataPrincipal not found in your organization.");
             }
 
-            var dataSourcesQuery = _context.DataSourceConfigs
-                .AsNoTracking()
-                .Where(d => d.OrganizationId == organizationId && d.IsActive);
+            var dataSources = await _dataSources.GetAllByOrganizationAsync(organizationId, null, cancellationToken);
 
             if (request.TargetDataSourceIds is { Count: > 0 })
             {
-                dataSourcesQuery = dataSourcesQuery.Where(d => request.TargetDataSourceIds.Contains(d.Id));
+                dataSources = dataSources.Where(d => request.TargetDataSourceIds.Contains(d.Id)).ToList();
             }
 
-            var dataSources = await dataSourcesQuery.ToListAsync(cancellationToken);
             if (dataSources.Count == 0)
                 throw new InvalidOperationException("No active target data sources found for the job.");
 
-            var mappings = await _context.SchemaFieldMappings
-                .AsNoTracking()
-                .Where(m => m.OrganizationId == organizationId && m.IsActive)
-                .ToListAsync(cancellationToken);
+            var mappings = await _mappingRepository.GetActiveByOrganizationAsync(organizationId, excludeExempt: false, cancellationToken);
 
             var steps = new List<ComplianceJobStep>();
             var dryRunDetails = new List<object>();
             var anyBlockedByLegalHold = false;
             var anyBlockedByMapping = false;
+            DataPrincipal? principalForIdentity = null;
 
             foreach (var ds in dataSources)
             {
@@ -121,6 +119,7 @@ namespace PrivacyGuard.Services
                 Guid? mappingVersionId = null;
                 int? mappingVersionNumber = null;
                 string? mappingGateMessage = null;
+                ErasureGateResult? schemaGate = null;
 
                 if (_mappingVersions.IsApprovalRequired(ds.DbType))
                 {
@@ -136,6 +135,14 @@ namespace PrivacyGuard.Services
                         dsMappings = approvedSet.Mappings;
                         mappingVersionId = approvedSet.VersionId;
                         mappingVersionNumber = approvedSet.VersionNumber;
+
+                        // Step 6: the approved version must still match the source's schema.
+                        schemaGate = await _erasureGate.CheckAsync(organizationId, ds, approvedSet, cancellationToken);
+                        if (!schemaGate.Allowed)
+                        {
+                            mappingGateMessage = schemaGate.BlockedReason;
+                            anyBlockedByMapping = true;
+                        }
                     }
                 }
                 else
@@ -143,7 +150,10 @@ namespace PrivacyGuard.Services
                     dsMappings = mappings.Where(m => m.DataSourceId == ds.Id).ToList();
                 }
 
-                var eligibleMappings = dsMappings.Where(m => !m.IsExemptFromErasure).ToList();
+                // Step 9: a DSAR export shows every mapped column, also those exempt from erasure.
+                var eligibleMappings = request.JobType == ComplianceJobType.DsarExport
+                    ? dsMappings
+                    : dsMappings.Where(m => !m.IsExemptFromErasure).ToList();
                 var exemptCount = dsMappings.Count - eligibleMappings.Count;
 
                 bool onHold = false;
@@ -156,6 +166,31 @@ namespace PrivacyGuard.Services
 
                 if (onHold)
                     anyBlockedByLegalHold = true;
+
+                // Step 8: without an identity link the erasure on this source finds "nothing to erase" and completes
+                // while the person's rows are still there. Search the approved Email/Phone columns first.
+                IdentitySourceResult? identity = null;
+                if (_checkIdentityDuringDryRun && request.DataPrincipalId.HasValue && !onHold && mappingGateMessage == null
+                    && ds.DbType != DataSourceDbType.Internal && eligibleMappings.Count > 0)
+                {
+                    principalForIdentity ??= await _principals.GetWithIdentifiersAsync(
+                                                 request.DataPrincipalId.Value, organizationId, cancellationToken)
+                                             ?? throw new KeyNotFoundException("DataPrincipal not found in your organization.");
+
+                    identity = await _identityLinking.DiscoverForSourceAsync(organizationId, principalForIdentity, ds, cancellationToken);
+                    if (identity.Outcome == IdentityDiscoveryOutcome.UniqueMatch)
+                    {
+                        var key = identity.Candidates.First(c => !c.LinkedToAnotherPrincipal).MaskedKey;
+                        mappingGateMessage = $"Blocked: this person is not linked to this source yet, but Kavach found a matching record (key {key}). Confirm the identity link, then create a new dry run.";
+                        anyBlockedByMapping = true;
+                    }
+                    else if (identity.Outcome == IdentityDiscoveryOutcome.AmbiguousMatch)
+                    {
+                        var count = identity.Candidates.Count(c => !c.LinkedToAnotherPrincipal);
+                        mappingGateMessage = $"Blocked: this person is not linked to this source yet, and Kavach found {count} possible records. Pick the right one (or link the key by hand), then create a new dry run.";
+                        anyBlockedByMapping = true;
+                    }
+                }
 
                 int estimatedRows = eligibleMappings.Count;
 
@@ -176,6 +211,21 @@ namespace PrivacyGuard.Services
                     onLegalHold = onHold,
                     mappingVersion = mappingVersionNumber,
                     blockedReason = onHold ? "Active legal hold." : mappingGateMessage,
+                    identityCheck = identity == null ? null : new
+                    {
+                        outcome = identity.Outcome.ToString(),
+                        existingKey = identity.ExistingMaskedKey,
+                        candidates = identity.Candidates.Select(c => new { c.MaskedKey, c.MatchedIn, c.LinkedToAnotherPrincipal }).ToList(),
+                        notes = identity.Notes
+                    },
+                    schemaCheck = schemaGate == null ? null : new
+                    {
+                        allowed = schemaGate.Allowed,
+                        liveCheckRan = schemaGate.LiveCheckRan,
+                        issues = schemaGate.Issues.Take(20).ToList(),
+                        totalIssues = schemaGate.Issues.Count,
+                        notes = schemaGate.Notes
+                    },
                     eligibleColumns = eligibleMappings.Count,
                     exemptColumns = exemptCount,
                     estimatedRows
@@ -218,12 +268,32 @@ namespace PrivacyGuard.Services
                 return null;
 
             if (job.Status == ComplianceJobStatus.Blocked)
-                throw new InvalidOperationException("Cannot approve a blocked job (active legal hold or no approved mapping version). See the step messages.");
+                throw new InvalidOperationException("Cannot approve a blocked job (active legal hold, no approved mapping version, or schema drift). See the step messages.");
 
             if (job.Status is ComplianceJobStatus.Completed or ComplianceJobStatus.Cancelled)
                 return MapToResponse(job);
 
             job.ApprovedByUserId = approvedByUserId;
+            job.ApprovedAtUtc = DateTime.UtcNow;
+            job.Status = ComplianceJobStatus.Queued;
+            job.NextAttemptAtUtc = DateTime.UtcNow;
+
+            var updated = await _jobRepository.UpdateAsync(job, cancellationToken);
+            return MapToResponse(updated);
+        }
+
+        public async Task<ComplianceJobResponse?> ApproveByRetentionPolicyAsync(Guid jobId, Guid organizationId,
+            CancellationToken cancellationToken = default)
+        {
+            var job = await _jobRepository.GetByIdAsync(jobId, organizationId, cancellationToken);
+            if (job == null)
+                return null;
+
+            // Only retention sweeps, and only straight after their dry run.
+            if (job.JobType != ComplianceJobType.RetentionSweep || job.Status != ComplianceJobStatus.AwaitingApproval)
+                return MapToResponse(job);
+
+            job.ApprovedByUserId = null;
             job.ApprovedAtUtc = DateTime.UtcNow;
             job.Status = ComplianceJobStatus.Queued;
             job.NextAttemptAtUtc = DateTime.UtcNow;
@@ -286,8 +356,9 @@ namespace PrivacyGuard.Services
         {
             try
             {
-                // Safety: erasure ke alawa koi job type kabhi erasure SQL tak na pahunche
-                if (job.JobType is not (ComplianceJobType.Erasure or ComplianceJobType.RetentionSweep))
+                // Safety: sirf in teen job types ko chalao. DsarExport neeche alag raaste se jaata hai, erasure SQL tak kabhi nahi.
+                var isDsarExport = job.JobType == ComplianceJobType.DsarExport;
+                if (job.JobType is not (ComplianceJobType.Erasure or ComplianceJobType.RetentionSweep or ComplianceJobType.DsarExport))
                 {
                     foreach (var s in job.Steps.Where(s => s.Status != ComplianceStepStatus.Completed))
                     {
@@ -301,10 +372,7 @@ namespace PrivacyGuard.Services
                     return;
                 }
 
-                var mappings = await _context.SchemaFieldMappings
-                    .AsNoTracking()
-                    .Where(m => m.OrganizationId == job.OrganizationId && m.IsActive && !m.IsExemptFromErasure)
-                    .ToListAsync(cancellationToken);
+                var mappings = await _mappingRepository.GetActiveByOrganizationAsync(job.OrganizationId, excludeExempt: !isDsarExport, cancellationToken);
 
                 foreach (var step in job.Steps)
                 {
@@ -342,10 +410,9 @@ namespace PrivacyGuard.Services
                         }
                     }
 
-                    var ds = step.DataSource ?? await _context.DataSourceConfigs
-                        .AsNoTracking()
-                        .FirstOrDefaultAsync(d => d.Id == step.DataSourceId && d.OrganizationId == job.OrganizationId,
-                            cancellationToken);
+                    // Inactive source = null here, which gives the same "inactive or missing" failure below.
+                    var ds = step.DataSource ?? await _dataSources.FindActiveAsync(
+                        step.DataSourceId, job.OrganizationId, tracking: false, cancellationToken);
 
                     if (ds == null || !ds.IsActive)
                     {
@@ -360,6 +427,7 @@ namespace PrivacyGuard.Services
                     // was approved since, stop and ask for a new dry run, so the DPO's latest decision
                     // (for example a new retention exemption) is never skipped.
                     List<SchemaFieldMapping> stepMappings;
+                    int? stepMappingVersion = null;
                     if (_mappingVersions.IsApprovalRequired(ds.DbType))
                     {
                         ApprovedMappingSet? approvedSet;
@@ -383,11 +451,35 @@ namespace PrivacyGuard.Services
                             continue;
                         }
 
-                        stepMappings = approvedSet.Mappings.Where(m => !m.IsExemptFromErasure).ToList();
+                        stepMappingVersion = approvedSet.VersionNumber;
+                        stepMappings = isDsarExport
+                            ? approvedSet.Mappings
+                            : approvedSet.Mappings.Where(m => !m.IsExemptFromErasure).ToList();
+
+                        // Step 6: check again right before touching the source. The schema may have changed
+                        // since the dry run (a dropped column or renamed lookup key would make erasure miss data).
+                        if (stepMappings.Count > 0)
+                        {
+                            var gate = await _erasureGate.CheckAsync(job.OrganizationId, ds, approvedSet, cancellationToken);
+                            if (!gate.Allowed)
+                            {
+                                step.Status = ComplianceStepStatus.Blocked;
+                                step.ErrorSanitized = gate.BlockedReason;
+                                await _jobRepository.UpdateStepAsync(step, cancellationToken);
+                                continue;
+                            }
+                        }
                     }
                     else
                     {
                         stepMappings = mappings.Where(m => m.DataSourceId == ds.Id).ToList();
+                    }
+
+                    // Step 9: DSAR export reads and stores; it never reaches the erasure code below.
+                    if (isDsarExport)
+                    {
+                        await RunDsarExportStepAsync(job, step, ds, stepMappings, stepMappingVersion, cancellationToken);
+                        continue;
                     }
 
                     if (stepMappings.Count == 0)
@@ -405,18 +497,26 @@ namespace PrivacyGuard.Services
                     {
                         await ExecuteInternalPrincipalErasureAsync(job, step, stepMappings, cancellationToken);
                     }
-                    else if (ds.DbType != DataSourceDbType.SqlServer)
-                    {
-                        // Discovery and mapping already work for MySQL/PostgreSQL; their erasure
-                        // executors come in a later step. Fail clearly instead of sending
-                        // SQL Server syntax to another engine.
-                        await FailStepAsync(step,
-                            $"[permanent] Erasure execution for {ds.DbType} sources is not available yet.",
-                            cancellationToken);
-                    }
                     else
                     {
-                        await ExecuteExternalSqlErasureAsync(job, step, ds, stepMappings, workerId, cancellationToken);
+                        // Step 7: one executor per engine (SQL Server, MySQL, PostgreSQL).
+                        var executor = _erasureExecutors.TryGet(ds.DbType);
+                        if (executor == null || !_connectors.Supports(ds.DbType))
+                        {
+                            await FailStepAsync(step,
+                                $"[permanent] Erasure execution for {ds.DbType} sources is not available.",
+                                cancellationToken);
+                        }
+                        else if (ds.ConnectionMode != ConnectorModes.DirectTls)
+                        {
+                            await FailStepAsync(step,
+                                $"[permanent] Erasure in connection mode '{ds.ConnectionMode}' is not available yet.",
+                                cancellationToken);
+                        }
+                        else
+                        {
+                            await ExecuteExternalErasureAsync(job, step, ds, executor, stepMappings, workerId, cancellationToken);
+                        }
                     }
                 }
 
@@ -450,7 +550,7 @@ namespace PrivacyGuard.Services
             }
             finally
             {
-                _context.ChangeTracker.Clear();
+                _jobRepository.ClearTracking();
             }
         }
         public async Task<ComplianceJobResponse?> RetryAsync(Guid jobId, Guid organizationId, CancellationToken cancellationToken = default)
@@ -462,7 +562,7 @@ namespace PrivacyGuard.Services
             if (job.Status is not (ComplianceJobStatus.Failed or ComplianceJobStatus.PartiallyCompleted))
                 throw new InvalidOperationException("Only Failed or PartiallyCompleted jobs can be retried.");
 
-            if (job.JobType is not (ComplianceJobType.Erasure or ComplianceJobType.RetentionSweep))
+            if (job.JobType is not (ComplianceJobType.Erasure or ComplianceJobType.RetentionSweep or ComplianceJobType.DsarExport))
                 throw new InvalidOperationException($"Job type '{job.JobType}' is not supported yet.");
 
             job.Status = ComplianceJobStatus.Queued;
@@ -521,11 +621,7 @@ namespace PrivacyGuard.Services
         {
             var now = DateTime.UtcNow;
             var principal = job.DataPrincipalId.HasValue
-                ? await _context.DataPrincipals
-                    .Include(p => p.Identifiers)
-                    .FirstOrDefaultAsync(p => p.DataPrincipalId == job.DataPrincipalId.Value
-                                              && p.OrganizationId == job.OrganizationId,
-                        cancellationToken)
+                ? await _principals.GetForUpdateWithIdentifiersAsync(job.DataPrincipalId.Value, job.OrganizationId, cancellationToken)
                 : null;
 
             if (principal == null)
@@ -547,18 +643,12 @@ namespace PrivacyGuard.Services
             if (principal.AnonymizedAt == null)
             {
                 DataPrincipalAnonymizer.Anonymize(principal, now);
-                await _context.SaveChangesAsync(cancellationToken);
+                await _principals.SaveChangesAsync(cancellationToken);
                 step.AffectedRows = 1;
             }
 
             // Asli verification: DB se dobara padho
-            var verified = await _context.DataPrincipals
-                .AsNoTracking()
-                .AnyAsync(p => p.DataPrincipalId == principal.DataPrincipalId
-                               && p.AnonymizedAt != null
-                               && p.PasswordHash == null
-                               && !p.IsActive,
-                    cancellationToken);
+            var verified = await _principals.IsAnonymizedAsync(principal.DataPrincipalId, cancellationToken);
 
             step.VerifiedZeroAfter = verified;
             step.CompletedAtUtc = now;
@@ -577,8 +667,8 @@ namespace PrivacyGuard.Services
             await _jobRepository.UpdateStepAsync(step, cancellationToken);
         }
 
-        private async Task ExecuteExternalSqlErasureAsync(ComplianceJob job,ComplianceJobStep step,DataSourceConfig ds,List<SchemaFieldMapping> stepMappings,
-            string workerId,CancellationToken cancellationToken)
+        private async Task ExecuteExternalErasureAsync(ComplianceJob job,ComplianceJobStep step,DataSourceConfig ds,IErasureExecutor executor,
+            List<SchemaFieldMapping> stepMappings,string workerId,CancellationToken cancellationToken)
         {
             if (string.IsNullOrWhiteSpace(ds.EncryptedExecutionConnStr))
             {
@@ -592,22 +682,9 @@ namespace PrivacyGuard.Services
             try
             {
                 // Is source par is principal ki saari linked keys (ek se zyada ho sakti hain)
-                var lookupValues = new List<string>();
-                if (job.DataPrincipalId.HasValue)
-                {
-                    var maps = await _context.PrincipalIdentityMaps
-                        .AsNoTracking()
-                        .Where(p => p.OrganizationId == job.OrganizationId
-                                    && p.DataSourceId == ds.Id
-                                    && p.DataPrincipalId == job.DataPrincipalId.Value)
-                        .ToListAsync(cancellationToken);
-
-                    foreach (var map in maps)
-                    {
-                        var value = _keyProtector.Unprotect(map.EncryptedExternalKey);
-                        if (!string.IsNullOrWhiteSpace(value)) lookupValues.Add(value);
-                    }
-                }
+                var lookupValues = job.DataPrincipalId.HasValue
+                    ? await _identityMaps.GetExternalKeysAsync(job.OrganizationId, job.DataPrincipalId.Value, ds.Id, cancellationToken)
+                    : new List<string>();
 
                 if (lookupValues.Count == 0)
                 {
@@ -622,10 +699,11 @@ namespace PrivacyGuard.Services
                 }
 
                 var connStr = _connProtector.Unprotect(ds.EncryptedExecutionConnStr);
-                var host = ValidateSqlConnectionString(connStr);
-                await _networkGuard.EnsureAllowedAsync(host, cancellationToken);
+                var connector = _connectors.Get(ds.DbType);
+                connector.Validate(connStr); // TLS / login policy of this engine; ArgumentException is permanent
+                await _networkGuard.EnsureAllowedAsync(connector.Parse(connStr).Host, cancellationToken);
 
-                var result = await SqlServerErasureExecutor.ExecuteAsync(
+                var result = await executor.ExecuteAsync(
                     connStr,
                     stepMappings,
                     lookupValues,
@@ -666,16 +744,35 @@ namespace PrivacyGuard.Services
                 // Connection string policy violation (apna hi validator, message me secret nahi)
                 await FailStepAsync(step, "[permanent] " + ex.Message, cancellationToken);
             }
-            catch (SqlException ex)
+            catch (Exception ex) when (ex is not OperationCanceledException && executor.Classify(ex) is { } failure)
             {
-                var (permanent, message) = SqlServerErasureExecutor.ClassifySqlException(ex);
-                await FailStepAsync(step, permanent ? "[permanent] " + message : message, cancellationToken);
+                _logger.LogWarning(ex, "Database error while erasing on data source {DataSourceId} for job {JobId}.", ds.Id, job.Id);
+                await FailStepAsync(step, failure.Permanent ? "[permanent] " + failure.Message : failure.Message, cancellationToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogError(ex, "Unexpected error while erasing on data source {DataSourceId} for job {JobId}.", ds.Id, job.Id);
-                await FailStepAsync(step, "Execution failed against the target SQL Server. Check connectivity and permissions.", cancellationToken);
+                await FailStepAsync(step, "Execution failed against the target database. Check connectivity and permissions.", cancellationToken);
             }
+        }
+
+        private async Task RunDsarExportStepAsync(ComplianceJob job, ComplianceJobStep step, DataSourceConfig ds,
+            List<SchemaFieldMapping> stepMappings, int? mappingVersion, CancellationToken cancellationToken)
+        {
+            var result = await _dsarExport.ExportStepAsync(job, step, ds, stepMappings, mappingVersion, cancellationToken);
+            if (!result.Succeeded)
+            {
+                await FailStepAsync(step, (result.Permanent ? "[permanent] " : string.Empty) + result.Message, cancellationToken);
+                return;
+            }
+
+            step.Status = ComplianceStepStatus.Completed;
+            step.MatchedRows = result.Rows;   // rows exported
+            step.AffectedRows = 0;            // nothing is changed in the source
+            step.VerifiedZeroAfter = false;
+            step.ErrorSanitized = result.Message is { Length: > 1000 } m ? m[..1000] : result.Message;
+            step.CompletedAtUtc = DateTime.UtcNow;
+            await _jobRepository.UpdateStepAsync(step, cancellationToken);
         }
 
         private async Task FailStepAsync(ComplianceJobStep step, string message, CancellationToken cancellationToken)
@@ -691,24 +788,6 @@ namespace PrivacyGuard.Services
             step.Status == ComplianceStepStatus.Failed
             && step.ErrorSanitized != null
             && step.ErrorSanitized.StartsWith("[permanent]", StringComparison.Ordinal);
-        /// <summary>
-        /// TLS / login policy checks. Returns the host so the caller can run the shared
-        /// ConnectorNetworkGuard (which honours Connectors:AllowPrivateNetworkTargets).
-        /// </summary>
-        private static string ValidateSqlConnectionString(string connectionString)
-        {
-            var builder = new SqlConnectionStringBuilder(connectionString);
-            if (string.IsNullOrWhiteSpace(builder.DataSource) || string.IsNullOrWhiteSpace(builder.InitialCatalog))
-                throw new ArgumentException("Server and Initial Catalog are required.");
-            if (builder.IntegratedSecurity || !string.IsNullOrWhiteSpace(builder.AttachDBFilename) || !builder.Encrypt)
-                throw new ArgumentException("Connection string violates TLS or security policy.");
-
-            var dataSource = builder.DataSource;
-            if (dataSource.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase))
-                dataSource = dataSource[4..];
-            return dataSource.Split(',')[0].Split('\\')[0].Trim().Trim('[', ']');
-        }
-
         private static ComplianceJobResponse MapToResponse(ComplianceJob job)
         {
             return new ComplianceJobResponse(

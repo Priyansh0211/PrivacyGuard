@@ -3,6 +3,8 @@ using PrivacyGuard.Connectors;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
+using PrivacyGuard.DTOs;
+using PrivacyGuard.Interfaces.Connectors;
 
 namespace PrivacyGuard.Services
 {
