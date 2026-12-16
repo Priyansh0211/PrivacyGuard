@@ -91,12 +91,12 @@ namespace PrivacyGuard.Controllers
         [HasPermission("ComplianceJob.Run")]
         public async Task<IActionResult> CreateAndDryRun([FromBody] CreateComplianceJobRequest request, CancellationToken ct)
         {
-            if (!TryGetContext(out var orgId, out _))
+            if (!TryGetContext(out var orgId, out var userId))
                 return BadRequest(new { message = "OrganizationId claim missing in token." });
 
             try
             {
-                var job = await _jobService.CreateAndDryRunAsync(orgId, request, ct);
+                var job = await _jobService.CreateAndDryRunAsync(orgId, request, userId, ct);
                 return Ok(job);
             }
             catch (KeyNotFoundException ex)

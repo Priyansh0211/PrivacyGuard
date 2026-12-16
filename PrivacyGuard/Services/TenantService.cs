@@ -79,6 +79,16 @@ namespace PrivacyGuard.Services
                 CreatedAt = currentTime
             };
 
+            // DPO chhutti par ho to SuperAdmin kisi ko ye role deta hai; shuru mein ye kisi ko assigned nahi hota
+            var deputyDpoRole = new Role
+            {
+                Id = Guid.NewGuid(),
+                OrganizationId = orgId,
+                Name = RoleGuard.DeputyDpoRole,
+                Description = "Approves in place of the DPO while the DPO is unavailable. Assign temporarily and remove afterwards.",
+                CreatedAt = currentTime
+            };
+
             var staffRole = new Role
             {
                 Id = Guid.NewGuid(),
@@ -89,7 +99,7 @@ namespace PrivacyGuard.Services
             };
 
 
-            var defaultRole = new List<Role> { superAdminRole, dpoRole, staffRole };
+            var defaultRole = new List<Role> { superAdminRole, dpoRole, deputyDpoRole, staffRole };
 
             var newAdmin = new User
             {

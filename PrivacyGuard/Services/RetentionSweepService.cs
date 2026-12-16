@@ -81,7 +81,7 @@ namespace PrivacyGuard.Services
                         ComplianceJobType.RetentionSweep,
                         $"retention-sweep:{candidate.DataPrincipalId:N}:{DateTime.UtcNow:yyyyMMdd}",
                         CorrelationId,
-                        targets), cancellationToken);
+                        targets), requestedByUserId: null, cancellationToken);
                     created++;
 
                     if (job.Status == ComplianceJobStatus.Blocked)
