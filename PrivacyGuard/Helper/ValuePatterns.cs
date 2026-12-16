@@ -14,8 +14,11 @@ namespace PrivacyGuard.Helpers
         /// <summary>Fewer non-empty values than this and a ratio says nothing.</summary>
         public const int MinValuesForVerdict = 10;
 
-        private const RegexOptions Opts = RegexOptions.CultureInvariant | RegexOptions.Compiled;
-        private static readonly TimeSpan Timeout = TimeSpan.FromMilliseconds(50);
+        // NonBacktracking: linear-time matching, so a crafted value cannot hang the scan, and no
+        // short timeout that fires falsely on a busy machine or under the debugger (values are
+        // also capped at 100 characters before matching).
+        private const RegexOptions Opts = RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
+        private static readonly TimeSpan Timeout = Regex.InfiniteMatchTimeout;
 
         private static readonly Regex Email = new(@"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$", Opts, Timeout);
         private static readonly Regex Pan = new(@"^[A-Z]{5}[0-9]{4}[A-Z]$", Opts, Timeout);

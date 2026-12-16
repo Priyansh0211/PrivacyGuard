@@ -72,7 +72,7 @@ namespace PrivacyGuard.Services
         }
 
         public async Task<ComplianceJobResponse> CreateAndDryRunAsync(Guid organizationId,CreateComplianceJobRequest request,
-            CancellationToken cancellationToken = default)
+            Guid? requestedByUserId = null, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(request.IdempotencyKey))
                 throw new ArgumentException("IdempotencyKey is required.");
@@ -251,6 +251,7 @@ namespace PrivacyGuard.Services
                 }),
                 CorrelationId = request.CorrelationId,
                 IdempotencyKey = request.IdempotencyKey.Trim(),
+                RequestedByUserId = requestedByUserId,
                 CreatedAtUtc = DateTime.UtcNow,
                 CompletedAtUtc = initialStatus == ComplianceJobStatus.Blocked ? DateTime.UtcNow : null,
                 Steps = steps
@@ -272,6 +273,11 @@ namespace PrivacyGuard.Services
 
             if (job.Status is ComplianceJobStatus.Completed or ComplianceJobStatus.Cancelled)
                 return MapToResponse(job);
+
+            // Do aankhon ka niyam: jisne job banaya wo khud approve nahi karega (DPO ho ya DeputyDPO)
+            if (job.RequestedByUserId.HasValue && job.RequestedByUserId.Value == approvedByUserId)
+                throw new InvalidOperationException(
+                    $"You created this job, so you cannot approve it. Another approver ({RoleGuard.ApproverRolesText}) must approve it.");
 
             job.ApprovedByUserId = approvedByUserId;
             job.ApprovedAtUtc = DateTime.UtcNow;
@@ -816,7 +822,8 @@ namespace PrivacyGuard.Services
                     s.ErrorSanitized,
                     s.RetryCount,
                     s.LastAttemptAtUtc,
-                    s.CompletedAtUtc)).ToList());
+                    s.CompletedAtUtc)).ToList(),
+                job.RequestedByUserId);
         }
     }
 }

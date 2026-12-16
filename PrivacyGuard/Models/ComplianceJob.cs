@@ -17,6 +17,8 @@ namespace PrivacyGuard.Models
         public ComplianceJobStatus Status { get; set; } = ComplianceJobStatus.PendingDryRun;
 
         public string? DryRunSummaryJson { get; set; }
+        // Jisne job banaya (dry run chalaya). Wo khud is job ko approve nahi kar sakta. Null = system (retention policy).
+        public Guid? RequestedByUserId { get; set; }
         public Guid? ApprovedByUserId { get; set; }
         public DateTime? ApprovedAtUtc { get; set; }
 

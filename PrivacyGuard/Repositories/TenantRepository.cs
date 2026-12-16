@@ -1,6 +1,7 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using PrivacyGuard.Data;
 using PrivacyGuard.DTOs;
+using PrivacyGuard.Helpers;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Models;
 using System.Data;
@@ -43,7 +44,9 @@ namespace PrivacyGuard.Repositories
                     var dpoPermissionPrefixes = new[]
                     {
                 "DPIA.", "Breach.", "Retention.", "Audit.", "Compliance.",
-                "Notices.View", "Consent.View", "Grievance.View", "PrivacyRequest.View", "Reports."
+                "Notices.View", "Consent.View", "Grievance.View", "PrivacyRequest.View", "Reports.",
+                // Data connectors: approval sirf DPO ka (RoleGuard.DpoOnlyPermissionNames), plus dekhne ki permissions
+                "Mapping.Approve", "ComplianceJob.Approve", "ComplianceJob.View", "DataSource.View"
             };
 
                     var staffPermissionNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -62,7 +65,16 @@ namespace PrivacyGuard.Repositories
 
                         if (string.Equals(role.Name, "SuperAdmin", StringComparison.OrdinalIgnoreCase))
                         {
-                            matchedPermissions = allPermissions;
+                            // Sab kuch, approval chhod kar: wo sirf DPO ka hai
+                            matchedPermissions = allPermissions.Where(p => !RoleGuard.IsDpoOnlyPermission(p.SystemName));
+                        }
+                        else if (RoleGuard.IsDeputyDpoRole(role.Name))
+                        {
+                            // DPO ki jagah sirf approve karna, plus wo dekhna jo approve karna hai
+                            matchedPermissions = allPermissions.Where(p =>
+                                RoleGuard.IsDpoOnlyPermission(p.SystemName)
+                                || p.SystemName == "DataSource.View"
+                                || p.SystemName == "ComplianceJob.View");
                         }
                         else if (string.Equals(role.Name, "DPO", StringComparison.OrdinalIgnoreCase))
                         {
