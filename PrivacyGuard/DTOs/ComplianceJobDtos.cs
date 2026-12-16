@@ -38,5 +38,7 @@ namespace PrivacyGuard.DTOs
         string IdempotencyKey,
         DateTime CreatedAtUtc,
         DateTime? CompletedAtUtc,
-        List<ComplianceJobStepResponse> Steps);
+        List<ComplianceJobStepResponse> Steps,
+        // Jisne job banaya: frontend iske liye Approve button band rakhe
+        Guid? RequestedByUserId = null);
 }

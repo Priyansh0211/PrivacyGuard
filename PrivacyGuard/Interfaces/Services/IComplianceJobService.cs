@@ -5,9 +5,11 @@ namespace PrivacyGuard.Interfaces.Services
 {
     public interface IComplianceJobService
     {
+        /// <summary>requestedByUserId: the person who creates the job (null for system jobs). They cannot approve it later.</summary>
         Task<ComplianceJobResponse> CreateAndDryRunAsync(
             Guid organizationId,
             CreateComplianceJobRequest request,
+            Guid? requestedByUserId = null,
             CancellationToken cancellationToken = default);
 
         Task<ComplianceJobResponse?> ApproveAndQueueAsync(

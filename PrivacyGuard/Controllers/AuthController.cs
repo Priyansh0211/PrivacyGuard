@@ -6,6 +6,7 @@ using PrivacyGuard.DTOs;
 using PrivacyGuard.Interfaces.Services;
 using System.Security.Claims;
 using System.IdentityModel.Tokens.Jwt;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace PrivacyGuard.Controllers
 {
@@ -127,10 +128,12 @@ namespace PrivacyGuard.Controllers
             {
                 isAuthenticated = true,
                 userId = userIdStr,
+                fullName = User.FindFirstValue(ClaimTypes.Name),
                 email,
                 role,
                 userType,
                 organizationId = orgIdStr,
+                organizationName = User.FindFirstValue("OrgName"),
                 orgUnitId = liveOrgUnitId,
                 orgUnitName = liveOrgUnitName,
                 expiresAt,

@@ -23,7 +23,7 @@ namespace PrivacyGuard.Helpers
 
         private static readonly Regex FinancialTable = new(
             @"(^|_)(fees?|payments?|invoices?|bills?|billing|receipts?|tax|gst|salary|salaries|payroll|ledger|transactions?|refunds?)(_|$)",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromMilliseconds(100));
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
 
         public static ConfidenceTier TierOf(int confidence) =>
             confidence >= HighThreshold ? ConfidenceTier.High
