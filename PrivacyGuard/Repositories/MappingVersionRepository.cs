@@ -37,6 +37,17 @@ namespace PrivacyGuard.Repositories
                 .ToListAsync(cancellationToken);
         }
 
+        public async Task<List<MappingVersion>> ListPendingByOrganizationAsync(
+            Guid organizationId,
+            CancellationToken cancellationToken = default)
+        {
+            return await _context.MappingVersions.AsNoTracking()
+                .Include(v => v.DataSource)
+                .Where(v => v.OrganizationId == organizationId && v.Status == MappingVersionStatus.PendingApproval)
+                .OrderBy(v => v.SubmittedAtUtc)
+                .ToListAsync(cancellationToken);
+        }
+
         public async Task<List<MappingVersion>> ListAsync(
             Guid organizationId,
             Guid dataSourceId,

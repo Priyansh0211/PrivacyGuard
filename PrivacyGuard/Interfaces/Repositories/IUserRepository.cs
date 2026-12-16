@@ -18,5 +18,13 @@ namespace PrivacyGuard.Interfaces.Repositories
 
         /// <summary>Org unit of an active user in the organization; null when the user is not found.</summary>
         Task<UserOrgUnitInfo?> GetLiveOrgUnitAsync(Guid userId, Guid organizationId);
+
+        /// <summary>Active people of the organization whose role holds the permission (read-only).</summary>
+        Task<List<User>> GetUsersWithPermissionAsync(
+            Guid organizationId, string permissionSystemName, CancellationToken cancellationToken = default);
+
+        /// <summary>Full names of the given users of the organization, keyed by user id.</summary>
+        Task<Dictionary<Guid, string>> GetUserNamesAsync(
+            Guid organizationId, IEnumerable<Guid> userIds, CancellationToken cancellationToken = default);
     }
 }

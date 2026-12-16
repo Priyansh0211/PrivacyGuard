@@ -14,6 +14,10 @@ namespace PrivacyGuard.Interfaces.Services
         Task<List<MappingVersionSummary>> ListAsync(
             Guid organizationId, Guid dataSourceId, CancellationToken cancellationToken = default);
 
+        /// <summary>All versions waiting for a decision in the organization (the approver's inbox).</summary>
+        Task<List<PendingMappingVersionItem>> ListPendingAsync(
+            Guid organizationId, Guid currentUserId, CancellationToken cancellationToken = default);
+
         Task<MappingVersionDetail?> GetAsync(
             Guid organizationId, Guid versionId, CancellationToken cancellationToken = default);
 

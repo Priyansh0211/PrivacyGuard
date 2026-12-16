@@ -232,6 +232,7 @@ namespace PrivacyGuard.Data
         public DbSet<ColumnSuggestion> ColumnSuggestions { get; set; }
         public DbSet<MappingVersion> MappingVersions { get; set; }
         public DbSet<SyncRun> SyncRuns { get; set; }
+        public DbSet<Notification> Notifications { get; set; }
         public DbSet<SchemaDriftFinding> SchemaDriftFindings { get; set; }
         public DbSet<PrincipalIdentityMap> PrincipalIdentityMaps { get; set; }
         public DbSet<LegalHoldRecord> LegalHoldRecords { get; set; }
@@ -391,6 +392,13 @@ namespace PrivacyGuard.Data
                 .WithMany()
                 .HasForeignKey(v => v.DataSourceId)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            // In-app notifications: a person's inbox is read by recipient, newest first.
+            modelBuilder.Entity<Notification>()
+                .HasIndex(n => new { n.RecipientUserId, n.IsRead, n.CreatedAtUtc });
+
+            modelBuilder.Entity<Notification>()
+                .HasIndex(n => new { n.OrganizationId, n.RelatedEntityType, n.RelatedEntityId });
 
             // Step 5: sync history and drift findings. A finding is one row per difference (its fingerprint
             // includes the approved version), so a sync updates it instead of adding a duplicate.
@@ -560,6 +568,10 @@ namespace PrivacyGuard.Data
                 // source's scan time changes on every scheduled sync. A finding is audited when it appears
                 // and when its status changes, but not each time a sync merely sees it again.
                 if (entry.Entity is SyncRun)
+                    continue;
+
+                // An alert is an inbox item, not an audit event; the work it points at is audited on its own.
+                if (entry.Entity is Notification)
                     continue;
 
                 if (entry.Entity is DataSourceConfig &&
