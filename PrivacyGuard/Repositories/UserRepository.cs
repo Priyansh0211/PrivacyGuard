@@ -76,5 +76,29 @@ namespace PrivacyGuard.Repositories
                 .Select(u => new UserOrgUnitInfo(u.OrgUnitId, u.OrgUnit != null ? u.OrgUnit.Name : null))
                 .FirstOrDefaultAsync();
         }
+
+        public async Task<List<User>> GetUsersWithPermissionAsync(
+            Guid organizationId, string permissionSystemName, CancellationToken cancellationToken = default)
+        {
+            return await _context.Users
+                .AsNoTracking()
+                .Where(u => u.OrganizationId == organizationId
+                            && u.IsActive
+                            && u.RoleId != null
+                            && _context.RolePermissions.Any(rp => rp.RoleId == u.RoleId
+                                && _context.Permissions.Any(p => p.Id == rp.PermissionId
+                                                                 && p.SystemName == permissionSystemName)))
+                .ToListAsync(cancellationToken);
+        }
+
+        public async Task<Dictionary<Guid, string>> GetUserNamesAsync(
+            Guid organizationId, IEnumerable<Guid> userIds, CancellationToken cancellationToken = default)
+        {
+            var ids = userIds.Distinct().ToList();
+            return await _context.Users
+                .AsNoTracking()
+                .Where(u => u.OrganizationId == organizationId && ids.Contains(u.UserId))
+                .ToDictionaryAsync(u => u.UserId, u => u.FullName, cancellationToken);
+        }
     }
 }

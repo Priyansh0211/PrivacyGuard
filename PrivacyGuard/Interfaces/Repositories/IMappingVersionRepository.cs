@@ -20,6 +20,11 @@ namespace PrivacyGuard.Interfaces.Repositories
             MappingVersionStatus status,
             CancellationToken cancellationToken = default);
 
+        /// <summary>Every version of the organization that waits for approval, oldest first, with its data source (read-only).</summary>
+        Task<List<MappingVersion>> ListPendingByOrganizationAsync(
+            Guid organizationId,
+            CancellationToken cancellationToken = default);
+
         /// <summary>All versions of a source, newest first, read-only.</summary>
         Task<List<MappingVersion>> ListAsync(
             Guid organizationId,

@@ -49,6 +49,15 @@ namespace PrivacyGuard.DTOs
         List<string> Errors,
         List<string> Warnings);
 
+    /// <summary>One row of the approver's inbox: a version that waits for a decision, across all data sources.</summary>
+    public record PendingMappingVersionItem(
+        MappingVersionSummary Version,
+        string DataSourceName,
+        DataSourceDbType DbType,
+        string? SubmittedByName,
+        /// <summary>False when the caller submitted this version and self-approval is off: the button should be disabled.</summary>
+        bool CanApprove);
+
     /// <summary>What an erasure step runs on: the approved snapshot, already turned into mapping objects.</summary>
     public record ApprovedMappingSet(Guid VersionId, int VersionNumber, List<SchemaFieldMapping> Mappings);
 }
