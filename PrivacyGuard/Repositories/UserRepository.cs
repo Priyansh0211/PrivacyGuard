@@ -1,7 +1,7 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using PrivacyGuard.Data;
-using PrivacyGuard.Interfaces;
 using PrivacyGuard.Interfaces.Repositories;
+using PrivacyGuard.DTOs;
 using PrivacyGuard.Models;
 
 namespace PrivacyGuard.Repositories
@@ -66,6 +66,39 @@ namespace PrivacyGuard.Repositories
             return await _context.OrgUnits
                 .AsNoTracking()
                 .FirstOrDefaultAsync(o => o.Id == orgUnitId && o.OrganizationId == organizationId && o.IsActive);
+        }
+
+        public async Task<UserOrgUnitInfo?> GetLiveOrgUnitAsync(Guid userId, Guid organizationId)
+        {
+            return await _context.Users
+                .AsNoTracking()
+                .Where(u => u.UserId == userId && u.OrganizationId == organizationId && u.IsActive)
+                .Select(u => new UserOrgUnitInfo(u.OrgUnitId, u.OrgUnit != null ? u.OrgUnit.Name : null))
+                .FirstOrDefaultAsync();
+        }
+
+        public async Task<List<User>> GetUsersWithPermissionAsync(
+            Guid organizationId, string permissionSystemName, CancellationToken cancellationToken = default)
+        {
+            return await _context.Users
+                .AsNoTracking()
+                .Where(u => u.OrganizationId == organizationId
+                            && u.IsActive
+                            && u.RoleId != null
+                            && _context.RolePermissions.Any(rp => rp.RoleId == u.RoleId
+                                && _context.Permissions.Any(p => p.Id == rp.PermissionId
+                                                                 && p.SystemName == permissionSystemName)))
+                .ToListAsync(cancellationToken);
+        }
+
+        public async Task<Dictionary<Guid, string>> GetUserNamesAsync(
+            Guid organizationId, IEnumerable<Guid> userIds, CancellationToken cancellationToken = default)
+        {
+            var ids = userIds.Distinct().ToList();
+            return await _context.Users
+                .AsNoTracking()
+                .Where(u => u.OrganizationId == organizationId && ids.Contains(u.UserId))
+                .ToDictionaryAsync(u => u.UserId, u => u.FullName, cancellationToken);
         }
     }
 }

@@ -2,6 +2,7 @@
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore; // .Include() ke liye ye bahut zaroori hai
 using PrivacyGuard.Data;
+using PrivacyGuard.DTOs;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Models;
 
@@ -27,9 +28,92 @@ namespace PrivacyGuard.Repositories
             await _context.SaveChangesAsync();
         }
 
+        public async Task SaveChangesAsync(CancellationToken cancellationToken)
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+
+        public async Task<bool> ExistsAsync(Guid dataPrincipalId, Guid organizationId, CancellationToken cancellationToken = default)
+        {
+            return await _context.DataPrincipals
+                .AsNoTracking()
+                .AnyAsync(p => p.DataPrincipalId == dataPrincipalId && p.OrganizationId == organizationId, cancellationToken);
+        }
+
+        public async Task<DataPrincipal?> GetForUpdateAsync(Guid dataPrincipalId, Guid organizationId, CancellationToken cancellationToken = default)
+        {
+            return await _context.DataPrincipals
+                .FirstOrDefaultAsync(p => p.DataPrincipalId == dataPrincipalId && p.OrganizationId == organizationId,
+                    cancellationToken);
+        }
+
+        public async Task<DataPrincipal?> GetForUpdateWithIdentifiersAsync(Guid dataPrincipalId, Guid organizationId, CancellationToken cancellationToken = default)
+        {
+            return await _context.DataPrincipals
+                .Include(p => p.Identifiers)
+                .FirstOrDefaultAsync(p => p.DataPrincipalId == dataPrincipalId && p.OrganizationId == organizationId,
+                    cancellationToken);
+        }
+
+        public async Task<bool> IsAnonymizedAsync(Guid dataPrincipalId, CancellationToken cancellationToken = default)
+        {
+            return await _context.DataPrincipals
+                .AsNoTracking()
+                .AnyAsync(p => p.DataPrincipalId == dataPrincipalId
+                               && p.AnonymizedAt != null
+                               && p.PasswordHash == null
+                               && !p.IsActive,
+                    cancellationToken);
+        }
+
+        public async Task<List<PrincipalRef>> GetAnonymizedNeedingExternalSweepAsync(
+            Guid? organizationId, int take, CancellationToken cancellationToken = default)
+        {
+            var query = _context.DataPrincipals
+                .AsNoTracking()
+                .Where(dp => dp.AnonymizedAt != null
+                             && _context.PrincipalIdentityMaps.Any(m => m.DataPrincipalId == dp.DataPrincipalId
+                                                                       && m.OrganizationId == dp.OrganizationId)
+                             && !_context.ComplianceJobs.Any(j => j.DataPrincipalId == dp.DataPrincipalId
+                                                                  && j.OrganizationId == dp.OrganizationId
+                                                                  && (j.JobType == ComplianceJobType.Erasure
+                                                                      || j.JobType == ComplianceJobType.RetentionSweep)
+                                                                  // created after the anonymization, or an erasure job
+                                                                  // that itself anonymized the person and finished after it
+                                                                  && (j.CreatedAtUtc >= dp.AnonymizedAt
+                                                                      || j.CompletedAtUtc >= dp.AnonymizedAt)));
+
+            if (organizationId.HasValue)
+                query = query.Where(dp => dp.OrganizationId == organizationId.Value);
+
+            return await query
+                .OrderBy(dp => dp.AnonymizedAt)
+                .Take(take)
+                .Select(dp => new PrincipalRef(dp.OrganizationId, dp.DataPrincipalId))
+                .ToListAsync(cancellationToken);
+        }
+
+        public async Task<bool> IsFlaggedOnLegalHoldAsync(Guid dataPrincipalId, Guid organizationId, CancellationToken cancellationToken = default)
+        {
+            return await _context.DataPrincipals
+                .AsNoTracking()
+                .Where(p => p.DataPrincipalId == dataPrincipalId && p.OrganizationId == organizationId)
+                .Select(p => p.IsOnLegalHold)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
         // ==========================================
         // NAYA METHOD: EF Core Query for 360-View
         // ==========================================
+        public async Task<DataPrincipal?> GetWithIdentifiersAsync(Guid dataPrincipalId, Guid organizationId, CancellationToken cancellationToken = default)
+        {
+            return await _context.DataPrincipals
+                .AsNoTracking()
+                .Include(dp => dp.Identifiers)
+                .FirstOrDefaultAsync(dp => dp.DataPrincipalId == dataPrincipalId && dp.OrganizationId == organizationId,
+                    cancellationToken);
+        }
+
         public async Task<DataPrincipal?> Get360ViewEntityAsync(Guid dataPrincipalId, Guid organizationId)
         {
             // Ek hi query mein DataPrincipal ke sath uski saari related lists aur nested tables fetch kar li

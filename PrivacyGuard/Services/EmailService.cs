@@ -40,6 +40,58 @@ namespace PrivacyGuard.Services
                 ignoreText: "If you did not request a password reset, please ignore this email—your password will remain unchanged.");
         }
 
+        public async Task SendNotificationEmailAsync(
+            string toEmail, string subject, string heading, string message, CancellationToken cancellationToken = default)
+        {
+            // Everything that comes from outside the template is encoded: names and notes are typed by people.
+            var safeHeading = System.Net.WebUtility.HtmlEncode(heading);
+            var safeMessage = System.Net.WebUtility.HtmlEncode(message);
+
+            var html = $@"
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset='UTF-8'>
+  <meta name='viewport' content='width=device-width, initial-scale=1.0'>
+</head>
+<body style='margin:0; padding:28px 14px; background-color:#eef2ff; font-family:Segoe UI, Arial, sans-serif; color:#0f172a;'>
+  <div style='max-width:520px; margin:0 auto; background-color:#ffffff; border:1px solid #e2e8f0; border-radius:16px; overflow:hidden;'>
+    <div style='padding:20px 24px; background:linear-gradient(135deg, #eef2ff 0%, #f8fafc 100%); border-bottom:1px solid #e2e8f0;'>
+      <div style='display:inline-block; background-color:#e0e7ff; color:#3730a3; font-size:11px; font-weight:700; letter-spacing:0.6px; padding:4px 10px; border-radius:999px; margin-bottom:10px;'>
+        DPDP COMPLIANCE WORKSPACE
+      </div>
+      <h2 style='margin:0; font-size:20px; font-weight:700; color:#0f172a;'>{safeHeading}</h2>
+    </div>
+    <div style='padding:24px;'>
+      <p style='margin:0 0 14px; font-size:14px; line-height:1.6; color:#334155;'>{safeMessage}</p>
+      <p style='margin:0; font-size:12px; line-height:1.5; color:#64748b;'>Sign in to Kavach to review and act on this.</p>
+    </div>
+    <div style='padding:14px 24px; background-color:#f8fafc; border-top:1px solid #e2e8f0; font-size:11px; color:#64748b; text-align:center;'>
+      Kavach • PrivacyGuard Security &bull; Built for DPDP Compliance
+    </div>
+  </div>
+</body>
+</html>";
+
+            var smtpHost = _configuration["EmailSettings:SmtpHost"]!;
+            var smtpPort = int.Parse(_configuration["EmailSettings:SmtpPort"] ?? "587");
+            var senderEmail = _configuration["EmailSettings:SenderEmail"]!;
+            var senderName = _configuration["EmailSettings:SenderName"] ?? "Kavach";
+            var appPassword = _configuration["EmailSettings:AppPassword"]!;
+
+            var email = new MimeMessage();
+            email.From.Add(new MailboxAddress(senderName, senderEmail));
+            email.To.Add(MailboxAddress.Parse(toEmail));
+            email.Subject = subject;
+            email.Body = new BodyBuilder { HtmlBody = html }.ToMessageBody();
+
+            using var smtp = new SmtpClient();
+            await smtp.ConnectAsync(smtpHost, smtpPort, SecureSocketOptions.StartTls, cancellationToken);
+            await smtp.AuthenticateAsync(senderEmail, appPassword, cancellationToken);
+            await smtp.SendAsync(email, cancellationToken);
+            await smtp.DisconnectAsync(true, cancellationToken);
+        }
+
         private async Task SendBrandedOtpEmailAsync(
             string toEmail,
             string otp,

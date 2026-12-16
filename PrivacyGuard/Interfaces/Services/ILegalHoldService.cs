@@ -1,24 +1,7 @@
-﻿namespace PrivacyGuard.Interfaces.Services
+﻿using PrivacyGuard.DTOs;
+
+namespace PrivacyGuard.Interfaces.Services
 {
-    public record PlaceLegalHoldRequest(
-        Guid DataPrincipalId,
-        Guid? DataSourceId,
-        string Reason,
-        string? CaseReference);
-
-    public record LegalHoldResponse(
-        Guid Id,
-        Guid OrganizationId,
-        Guid DataPrincipalId,
-        Guid? DataSourceId,
-        string Reason,
-        string? CaseReference,
-        Guid? PlacedByUserId,
-        DateTime PlacedAtUtc,
-        Guid? ReleasedByUserId,
-        DateTime? ReleasedAtUtc,
-        bool IsActive);
-
     public interface ILegalHoldService
     {
         Task<LegalHoldResponse> PlaceHoldAsync(

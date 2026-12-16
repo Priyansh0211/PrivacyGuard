@@ -4,8 +4,9 @@ using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
+using PrivacyGuard.Connectors;
 using PrivacyGuard.Data;
-using PrivacyGuard.Interfaces;
+using PrivacyGuard.Interfaces.Connectors;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
@@ -117,6 +118,7 @@ builder.Services.AddScoped<IUserService, UserService>();
 
 builder.Services.AddScoped<IAuditRepository, AuditRepository>();
 builder.Services.AddScoped<IAuditService, AuditService>();
+builder.Services.AddScoped<IComplianceChecklistRepository, ComplianceChecklistRepository>();
 builder.Services.AddScoped<IComplianceChecklistService, ComplianceChecklistService>();
 
 builder.Services.AddScoped<IBreachRepository, BreachRepository>();
@@ -177,7 +179,11 @@ builder.Services.AddScoped<IReportManagementService, ReportManagementService>();
 
 builder.Services.AddScoped<IRetentionPolicyRepository, RetentionPolicyRepository>();
 builder.Services.AddScoped<IRetentionPolicyService, RetentionPolicyService>();
+// Pehla hosted service: identity links ka one-time rehash (flag on ho tab) baaki workers se pehle.
+builder.Services.AddHostedService<IdentityKeyRehashStartupService>();
 builder.Services.AddHostedService<RetentionBackgroundService>();
+// Generated reports (wwwroot/Reports) 24 ghante baad file + DB record dono delete. Pehle register nahi tha.
+builder.Services.AddHostedService<ReportCleanupBackgroundService>();
 
 builder.Services.AddScoped<IRuleAndActRepository, RuleAndActRepository>();
 builder.Services.AddScoped<IRuleAndActService, RuleAndActService>();
@@ -197,11 +203,20 @@ builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionKeysPath));
 
 // ---- Direct DB connectors (one per engine) ----
-builder.Services.AddSingleton<PrivacyGuard.Connectors.ConnectorNetworkGuard>();
-builder.Services.AddSingleton<PrivacyGuard.Connectors.ISourceConnector, PrivacyGuard.Connectors.SqlServerSourceConnector>();
-builder.Services.AddSingleton<PrivacyGuard.Connectors.ISourceConnector, PrivacyGuard.Connectors.MySqlSourceConnector>();
-builder.Services.AddSingleton<PrivacyGuard.Connectors.ISourceConnector, PrivacyGuard.Connectors.PostgreSqlSourceConnector>();
-builder.Services.AddSingleton<PrivacyGuard.Connectors.ISourceConnectorFactory, PrivacyGuard.Connectors.SourceConnectorFactory>();
+builder.Services.AddSingleton<ConnectorNetworkGuard>();
+builder.Services.AddSingleton<ISourceConnector, SqlServerSourceConnector>();
+builder.Services.AddSingleton<ISourceConnector, MySqlSourceConnector>();
+builder.Services.AddSingleton<ISourceConnector, PostgreSqlSourceConnector>();
+builder.Services.AddSingleton<ISourceConnectorFactory, SourceConnectorFactory>();
+builder.Services.AddSingleton<IErasureExecutor, SqlServerErasureExecutor>();
+builder.Services.AddSingleton<IErasureExecutor, MySqlErasureExecutor>();
+builder.Services.AddSingleton<IErasureExecutor, PostgreSqlErasureExecutor>();
+builder.Services.AddSingleton<IErasureExecutorFactory, ErasureExecutorFactory>();
+builder.Services.AddSingleton<ISourceConnectionResolver, SourceConnectionResolver>();
+builder.Services.AddScoped<ITableScopeRepository, TableScopeRepository>();
+builder.Services.AddScoped<IColumnSuggestionRepository, ColumnSuggestionRepository>();
+builder.Services.AddScoped<IMappingVersionRepository, MappingVersionRepository>();
+builder.Services.AddScoped<ISchemaSyncRepository, SchemaSyncRepository>();
 builder.Services.AddScoped<IDataSourceRepository, DataSourceRepository>();
 builder.Services.AddScoped<IDataSourceService, DataSourceService>();
 
@@ -210,11 +225,16 @@ builder.Services.AddScoped<ISchemaFieldMappingService, SchemaFieldMappingService
 builder.Services.AddScoped<ITableInventoryService, TableInventoryService>();
 builder.Services.AddScoped<IColumnSuggestionService, ColumnSuggestionService>();
 builder.Services.AddScoped<IMappingVersionService, MappingVersionService>();
+builder.Services.AddScoped<INotificationRepository, NotificationRepository>();
+builder.Services.AddScoped<INotificationService, NotificationService>();
 builder.Services.AddScoped<ISchemaSyncService, SchemaSyncService>();
+builder.Services.AddScoped<IErasureGateService, ErasureGateService>();
 builder.Services.AddHostedService<SchemaSyncBackgroundService>();
 
 builder.Services.AddScoped<IPrincipalIdentityMapRepository, PrincipalIdentityMapRepository>();
+builder.Services.AddSingleton<IIdentityKeyHasher, IdentityKeyHasher>();
 builder.Services.AddScoped<IPrincipalIdentityMapService, PrincipalIdentityMapService>();
+builder.Services.AddScoped<IIdentityLinkingService, IdentityLinkingService>();
 
 builder.Services.AddScoped<ILegalHoldRepository, LegalHoldRepository>();
 builder.Services.AddScoped<ILegalHoldService, LegalHoldService>();
@@ -223,6 +243,11 @@ builder.Services.AddScoped<IComplianceJobRepository, ComplianceJobRepository>();
 builder.Services.AddScoped<IComplianceJobService, ComplianceJobService>();
 
 builder.Services.AddHostedService<ComplianceJobWorker>();
+builder.Services.AddSingleton<IDsarExportStore, DsarExportStore>();
+builder.Services.AddScoped<IDsarExportService, DsarExportService>();
+builder.Services.AddScoped<IRetentionSweepService, RetentionSweepService>();
+builder.Services.AddScoped<IErasureCertificateService, ErasureCertificateService>();
+builder.Services.AddHostedService<DsarExportCleanupBackgroundService>();
 
 // 5. Configure CORS
 var allowedOrigins = builder.Configuration
@@ -241,6 +266,9 @@ builder.Services.AddCors(options =>
 });
 
 var app = builder.Build();
+
+// Fail fast: without ConnectorSecurity:IdentityHmacSecret (outside Development) the app stops here, not on first use.
+_ = app.Services.GetRequiredService<IIdentityKeyHasher>();
 
 app.UseExceptionHandler(errorApp =>
 {

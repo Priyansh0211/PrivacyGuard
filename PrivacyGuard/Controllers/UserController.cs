@@ -2,7 +2,7 @@
 using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Filters;
-using PrivacyGuard.Interfaces;
+using PrivacyGuard.Interfaces.Services;
 using System.Security.Claims;
 
 namespace PrivacyGuard.Controllers

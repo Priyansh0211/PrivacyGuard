@@ -1,6 +1,6 @@
 ﻿using System;
 
-namespace PrivacyGuard.Helper // Agar folder ka naam Helpers hai toh 'Helpers' kar dena
+namespace PrivacyGuard.Helpers
 {
     public class OrgUnitRuleException : Exception
     {

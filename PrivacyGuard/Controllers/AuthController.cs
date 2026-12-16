@@ -2,12 +2,9 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Org.BouncyCastle.Bcpg;
-using PrivacyGuard.Data;
 using PrivacyGuard.DTOs;
-using PrivacyGuard.Interfaces;
 using PrivacyGuard.Interfaces.Services;
 using System.Security.Claims;
-using Microsoft.EntityFrameworkCore;
 using System.IdentityModel.Tokens.Jwt;
 
 namespace PrivacyGuard.Controllers
@@ -19,9 +16,11 @@ namespace PrivacyGuard.Controllers
         private const string AuthCookieName = "kavach_auth_token";
         private readonly ITenantService _tenantService;
         private readonly IAuditService _auditService;
+        private readonly IAccessScopeService _accessScopeService;
 
-        public AuthController(ITenantService tenantService, IAuditService auditService)
+        public AuthController(ITenantService tenantService, IAuditService auditService, IAccessScopeService accessScopeService)
         {
+            _accessScopeService = accessScopeService;
             _tenantService = tenantService;
             _auditService = auditService;
         }
@@ -81,7 +80,7 @@ namespace PrivacyGuard.Controllers
 
         [HttpGet("me")]
         [Authorize]
-        public async Task<IActionResult> GetCurrentSession([FromServices] ApplicationDbContext dbContext)
+        public async Task<IActionResult> GetCurrentSession()
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             var email = User.FindFirstValue(ClaimTypes.Email);
@@ -112,11 +111,7 @@ namespace PrivacyGuard.Controllers
                 Guid.TryParse(orgIdStr, out var orgId) &&
                 string.Equals(userType, "InternalUser", StringComparison.OrdinalIgnoreCase))
             {
-                var userUnit = await dbContext.Users
-                    .AsNoTracking()
-                    .Where(u => u.UserId == userId && u.OrganizationId == orgId && u.IsActive)
-                    .Select(u => new { u.OrgUnitId, OrgUnitName = u.OrgUnit != null ? u.OrgUnit.Name : null })
-                    .FirstOrDefaultAsync();
+                var userUnit = await _accessScopeService.GetLiveOrgUnitAsync(orgId, userId);
 
                 liveOrgUnitId = userUnit?.OrgUnitId;
                 liveOrgUnitName = userUnit?.OrgUnitName;

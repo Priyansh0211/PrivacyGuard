@@ -1,9 +1,10 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using PrivacyGuard.Data;
+using PrivacyGuard.DTOs;
+using PrivacyGuard.Helpers;
+using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
-using PrivacyGuard.Services.Inventory;
 
 namespace PrivacyGuard.Services
 {
@@ -13,17 +14,35 @@ namespace PrivacyGuard.Services
     /// </summary>
     public class MappingVersionService : IMappingVersionService
     {
-        private readonly ApplicationDbContext _context;
+        private readonly IMappingVersionRepository _versions;
+        private readonly IDataSourceRepository _dataSources;
+        private readonly ISchemaFieldMappingRepository _mappings;
+        private readonly ITableScopeRepository _tableScopes;
+        private readonly IColumnSuggestionRepository _suggestions;
+        private readonly IUserRepository _users;
+        private readonly INotificationService _notifications;
         private readonly ILogger<MappingVersionService> _logger;
         private readonly bool _enforce;
         private readonly bool _allowSelfApproval;
 
         public MappingVersionService(
-            ApplicationDbContext context,
+            IMappingVersionRepository versions,
+            IDataSourceRepository dataSources,
+            ISchemaFieldMappingRepository mappings,
+            ITableScopeRepository tableScopes,
+            IColumnSuggestionRepository suggestions,
+            IUserRepository users,
+            INotificationService notifications,
             IConfiguration configuration,
             ILogger<MappingVersionService> logger)
         {
-            _context = context;
+            _versions = versions;
+            _dataSources = dataSources;
+            _mappings = mappings;
+            _tableScopes = tableScopes;
+            _suggestions = suggestions;
+            _users = users;
+            _notifications = notifications;
             _logger = logger;
             _enforce = configuration.GetValue<bool?>("MappingApproval:Enforce") ?? true;
             _allowSelfApproval = configuration.GetValue<bool?>("MappingApproval:AllowSelfApproval") ?? false;
@@ -39,12 +58,8 @@ namespace PrivacyGuard.Services
         {
             var ds = await GetDataSourceAsync(organizationId, dataSourceId, cancellationToken);
 
-            var approved = await _context.MappingVersions.AsNoTracking()
-                .FirstOrDefaultAsync(v => v.DataSourceId == dataSourceId && v.OrganizationId == organizationId
-                                          && v.Status == MappingVersionStatus.Approved, cancellationToken);
-            var pending = await _context.MappingVersions.AsNoTracking()
-                .FirstOrDefaultAsync(v => v.DataSourceId == dataSourceId && v.OrganizationId == organizationId
-                                          && v.Status == MappingVersionStatus.PendingApproval, cancellationToken);
+            var approved = await _versions.GetByStatusAsync(organizationId, dataSourceId, MappingVersionStatus.Approved, cancellationToken);
+            var pending = await _versions.GetByStatusAsync(organizationId, dataSourceId, MappingVersionStatus.PendingApproval, cancellationToken);
 
             var (live, _) = await BuildLiveSnapshotAsync(organizationId, dataSourceId, cancellationToken);
             var liveHash = MappingSnapshotBuilder.ComputeHash(live);
@@ -67,19 +82,29 @@ namespace PrivacyGuard.Services
         {
             await GetDataSourceAsync(organizationId, dataSourceId, cancellationToken);
 
-            var rows = await _context.MappingVersions.AsNoTracking()
-                .Where(v => v.DataSourceId == dataSourceId && v.OrganizationId == organizationId)
-                .OrderByDescending(v => v.VersionNumber)
-                .ToListAsync(cancellationToken);
+            var rows = await _versions.ListAsync(organizationId, dataSourceId, cancellationToken);
 
             return rows.Select(ToSummary).ToList();
+        }
+
+        public async Task<List<PendingMappingVersionItem>> ListPendingAsync(
+            Guid organizationId, Guid currentUserId, CancellationToken cancellationToken = default)
+        {
+            var rows = await _versions.ListPendingByOrganizationAsync(organizationId, cancellationToken);
+            var names = await _users.GetUserNamesAsync(organizationId, rows.Select(v => v.SubmittedByUserId), cancellationToken);
+
+            return rows.Select(v => new PendingMappingVersionItem(
+                ToSummary(v),
+                v.DataSource?.SourceName ?? "(unknown source)",
+                v.DataSource?.DbType ?? DataSourceDbType.Internal,
+                names.GetValueOrDefault(v.SubmittedByUserId),
+                _allowSelfApproval || v.SubmittedByUserId != currentUserId)).ToList();
         }
 
         public async Task<MappingVersionDetail?> GetAsync(
             Guid organizationId, Guid versionId, CancellationToken cancellationToken = default)
         {
-            var version = await _context.MappingVersions.AsNoTracking()
-                .FirstOrDefaultAsync(v => v.Id == versionId && v.OrganizationId == organizationId, cancellationToken);
+            var version = await _versions.GetByIdAsync(organizationId, versionId, tracking: false, cancellationToken);
             if (version == null) return null;
 
             var snapshot = MappingSnapshotBuilder.Deserialize(version.SnapshotJson);
@@ -97,9 +122,7 @@ namespace PrivacyGuard.Services
         public async Task<ApprovedMappingSet?> GetApprovedMappingsAsync(
             Guid organizationId, Guid dataSourceId, CancellationToken cancellationToken = default)
         {
-            var version = await _context.MappingVersions.AsNoTracking()
-                .FirstOrDefaultAsync(v => v.DataSourceId == dataSourceId && v.OrganizationId == organizationId
-                                          && v.Status == MappingVersionStatus.Approved, cancellationToken);
+            var version = await _versions.GetByStatusAsync(organizationId, dataSourceId, MappingVersionStatus.Approved, cancellationToken);
             if (version == null) return null;
 
             var snapshot = MappingSnapshotBuilder.Deserialize(version.SnapshotJson);
@@ -129,9 +152,7 @@ namespace PrivacyGuard.Services
             if (ds.DbType == DataSourceDbType.Internal)
                 throw new InvalidOperationException("The built-in data source does not use mapping versions.");
 
-            var pending = await _context.MappingVersions.AsNoTracking()
-                .FirstOrDefaultAsync(v => v.DataSourceId == dataSourceId && v.OrganizationId == organizationId
-                                          && v.Status == MappingVersionStatus.PendingApproval, cancellationToken);
+            var pending = await _versions.GetByStatusAsync(organizationId, dataSourceId, MappingVersionStatus.PendingApproval, cancellationToken);
             if (pending != null)
                 throw new InvalidOperationException(
                     $"Version v{pending.VersionNumber} is already waiting for approval. Withdraw it first to submit a new one.");
@@ -143,9 +164,7 @@ namespace PrivacyGuard.Services
 
             var hash = MappingSnapshotBuilder.ComputeHash(snapshot);
 
-            var approved = await _context.MappingVersions.AsNoTracking()
-                .FirstOrDefaultAsync(v => v.DataSourceId == dataSourceId && v.OrganizationId == organizationId
-                                          && v.Status == MappingVersionStatus.Approved, cancellationToken);
+            var approved = await _versions.GetByStatusAsync(organizationId, dataSourceId, MappingVersionStatus.Approved, cancellationToken);
             if (approved != null && string.Equals(approved.SnapshotHash, hash, StringComparison.Ordinal))
                 throw new InvalidOperationException(
                     $"The mappings have not changed since approved version v{approved.VersionNumber}.");
@@ -153,10 +172,7 @@ namespace PrivacyGuard.Services
             var previousSnapshot = approved == null ? null : MappingSnapshotBuilder.Deserialize(approved.SnapshotJson);
             var changes = MappingSnapshotBuilder.Diff(previousSnapshot, snapshot);
 
-            var lastNumber = await _context.MappingVersions
-                .Where(v => v.DataSourceId == dataSourceId)
-                .Select(v => (int?)v.VersionNumber)
-                .MaxAsync(cancellationToken) ?? 0;
+            var lastNumber = await _versions.GetLastVersionNumberAsync(dataSourceId, cancellationToken);
 
             var version = new MappingVersion
             {
@@ -177,10 +193,10 @@ namespace PrivacyGuard.Services
                 SubmitNote = Clean(note, 500)
             };
 
-            _context.MappingVersions.Add(version);
+            _versions.Add(version);
             try
             {
-                await _context.SaveChangesAsync(cancellationToken);
+                await _versions.SaveChangesAsync(cancellationToken);
             }
             catch (DbUpdateException)
             {
@@ -188,6 +204,8 @@ namespace PrivacyGuard.Services
                 throw new InvalidOperationException(
                     "Another version was submitted for this data source at the same time. Reload and check its status.");
             }
+
+            await NotifyApproversAsync(version, ds.SourceName, userId, cancellationToken);
 
             return new SubmitMappingVersionResult(true, ToSummary(version), errors, warnings);
         }
@@ -204,7 +222,8 @@ namespace PrivacyGuard.Services
             version.Status = MappingVersionStatus.Withdrawn;
             version.DecidedByUserId = userId;
             version.DecidedAtUtc = DateTime.UtcNow;
-            await _context.SaveChangesAsync(cancellationToken);
+            await _versions.SaveChangesAsync(cancellationToken);
+            await ClearAlertsAsync(version, cancellationToken);
             return ToSummary(version);
         }
 
@@ -235,28 +254,27 @@ namespace PrivacyGuard.Services
 
             var now = DateTime.UtcNow;
 
-            await using var tx = await _context.Database.BeginTransactionAsync(cancellationToken);
+            await using var tx = await _versions.BeginTransactionAsync(cancellationToken);
 
             // Retire the old approved version first: only one version per source may be Approved.
-            var previous = await _context.MappingVersions
-                .Where(v => v.DataSourceId == version.DataSourceId && v.OrganizationId == organizationId
-                            && v.Status == MappingVersionStatus.Approved)
-                .ToListAsync(cancellationToken);
+            var previous = await _versions.GetAllByStatusForUpdateAsync(
+                organizationId, version.DataSourceId, MappingVersionStatus.Approved, cancellationToken);
             foreach (var old in previous)
             {
                 old.Status = MappingVersionStatus.Superseded;
                 old.SupersededAtUtc = now;
             }
             if (previous.Count > 0)
-                await _context.SaveChangesAsync(cancellationToken);
+                await _versions.SaveChangesAsync(cancellationToken);
 
             version.Status = MappingVersionStatus.Approved;
             version.DecidedByUserId = approverUserId;
             version.DecidedAtUtc = now;
             version.DecisionNote = Clean(note, 500);
-            await _context.SaveChangesAsync(cancellationToken);
+            await _versions.SaveChangesAsync(cancellationToken);
 
             await tx.CommitAsync(cancellationToken);
+            await ClearAlertsAsync(version, cancellationToken);
             return ToSummary(version);
         }
 
@@ -277,7 +295,8 @@ namespace PrivacyGuard.Services
             version.DecidedByUserId = approverUserId;
             version.DecidedAtUtc = DateTime.UtcNow;
             version.DecisionNote = cleaned;
-            await _context.SaveChangesAsync(cancellationToken);
+            await _versions.SaveChangesAsync(cancellationToken);
+            await ClearAlertsAsync(version, cancellationToken);
             return ToSummary(version);
         }
 
@@ -285,27 +304,74 @@ namespace PrivacyGuard.Services
 
         private static readonly JsonSerializerOptions ReadOptions = new() { PropertyNameCaseInsensitive = true };
 
+        private const string NotificationEntityType = "MappingVersion";
+
+        /// <summary>
+        /// Tells every approver that a version waits for them. The version is already saved, so a problem here
+        /// (mail server down, no approver found) is logged and never turns a good submit into an error.
+        /// </summary>
+        private async Task NotifyApproversAsync(
+            MappingVersion version, string dataSourceName, Guid submitterUserId, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var names = await _users.GetUserNamesAsync(
+                    version.OrganizationId, new[] { submitterUserId }, cancellationToken);
+                var submitter = names.GetValueOrDefault(submitterUserId) ?? "A team member";
+
+                var message = $"{submitter} submitted mapping version v{version.VersionNumber} of '{dataSourceName}' " +
+                              $"({version.MappingCount} columns in {version.TableCount} tables) for your approval.";
+                if (!string.IsNullOrWhiteSpace(version.SubmitNote))
+                    message += $" Note: {version.SubmitNote}";
+
+                await _notifications.NotifyUsersWithPermissionAsync(
+                    version.OrganizationId,
+                    "Mapping.Approve",
+                    // With self-approval on, the submitter may be the approver too, so they are not left out.
+                    _allowSelfApproval ? null : submitterUserId,
+                    new NotificationContent(
+                        NotificationType.MappingApprovalRequested,
+                        "Mapping approval requested",
+                        message,
+                        NotificationEntityType,
+                        version.Id,
+                        version.DataSourceId),
+                    cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex,
+                    "Approvers could not be notified about mapping version {VersionId}.", version.Id);
+            }
+        }
+
+        /// <summary>The version is decided or withdrawn: its "waiting for approval" alerts stop showing as unread.</summary>
+        private async Task ClearAlertsAsync(MappingVersion version, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await _notifications.MarkRelatedAsReadAsync(
+                    version.OrganizationId, NotificationEntityType, version.Id, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Alerts of mapping version {VersionId} could not be cleared.", version.Id);
+            }
+        }
+
         private async Task<DataSourceConfig> GetDataSourceAsync(
             Guid organizationId, Guid dataSourceId, CancellationToken cancellationToken) =>
-            await _context.DataSourceConfigs.AsNoTracking()
-                .FirstOrDefaultAsync(d => d.Id == dataSourceId && d.OrganizationId == organizationId && d.IsActive,
-                    cancellationToken)
+            await _dataSources.FindActiveAsync(dataSourceId, organizationId, tracking: false, cancellationToken)
             ?? throw new KeyNotFoundException("Data source not found.");
 
         private Task<MappingVersion?> FindAsync(Guid organizationId, Guid versionId, CancellationToken cancellationToken) =>
-            _context.MappingVersions.FirstOrDefaultAsync(
-                v => v.Id == versionId && v.OrganizationId == organizationId, cancellationToken);
+            _versions.GetByIdAsync(organizationId, versionId, tracking: true, cancellationToken);
 
         private async Task<(MappingSnapshot Snapshot, List<TableScope> Scopes)> BuildLiveSnapshotAsync(
             Guid organizationId, Guid dataSourceId, CancellationToken cancellationToken)
         {
-            var mappings = await _context.SchemaFieldMappings.AsNoTracking()
-                .Where(m => m.DataSourceId == dataSourceId && m.OrganizationId == organizationId && m.IsActive)
-                .ToListAsync(cancellationToken);
-
-            var scopes = await _context.TableScopes.AsNoTracking()
-                .Where(t => t.DataSourceId == dataSourceId && t.OrganizationId == organizationId)
-                .ToListAsync(cancellationToken);
+            var mappings = await _mappings.GetByDataSourceAsync(dataSourceId, organizationId, includeInactive: false, cancellationToken);
+            var scopes = await _tableScopes.GetByDataSourceReadOnlyAsync(organizationId, dataSourceId, cancellationToken);
 
             return (MappingSnapshotBuilder.Build(mappings, scopes), scopes);
         }
@@ -372,10 +438,7 @@ namespace PrivacyGuard.Services
                 warnings.Add($"{scope.SchemaName}.{scope.TableName}: marked In scope but no columns are mapped, so erasure will not touch it.");
             }
 
-            var openHigh = await _context.ColumnSuggestions.AsNoTracking().CountAsync(s =>
-                s.DataSourceId == dataSourceId && s.OrganizationId == organizationId
-                && s.Status == SuggestionStatus.Open && !s.IsMissing && s.Tier == ConfidenceTier.High,
-                cancellationToken);
+            var openHigh = await _suggestions.CountOpenHighConfidenceAsync(organizationId, dataSourceId, cancellationToken);
             if (openHigh > 0)
                 warnings.Add($"{openHigh} high-confidence column suggestion(s) are still open and not part of this version.");
 

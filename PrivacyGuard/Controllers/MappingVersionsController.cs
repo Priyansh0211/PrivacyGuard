@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
+using PrivacyGuard.DTOs;
 
 namespace PrivacyGuard.Controllers
 {
@@ -38,6 +39,19 @@ namespace PrivacyGuard.Controllers
         private IActionResult MissingOrg() => BadRequest(new { message = "OrganizationId claim missing in token." });
 
         private IActionResult MissingUser() => BadRequest(new { message = "A valid UserId claim is required." });
+
+        /// <summary>
+        /// The approver's inbox: every version in the organization that waits for a decision, oldest first.
+        /// canApprove is false for versions the caller submitted themselves (unless self-approval is on).
+        /// </summary>
+        [HttpGet("pending")]
+        [HasPermission("Mapping.Approve")]
+        public async Task<IActionResult> ListPending(CancellationToken ct)
+        {
+            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+            if (!TryGetUserId(out var userId)) return MissingUser();
+            return await Run(async () => Ok(await _service.ListPendingAsync(orgId, userId, ct)));
+        }
 
         /// <summary>Approved and pending version of a source, and whether live mappings have unsubmitted changes.</summary>
         [HttpGet("datasource/{dataSourceId:guid}/status")]

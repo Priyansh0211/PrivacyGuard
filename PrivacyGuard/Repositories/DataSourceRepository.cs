@@ -45,6 +45,20 @@ namespace PrivacyGuard.Repositories
                     cancellationToken);
         }
 
+        public async Task<DataSourceConfig?> FindActiveAsync(
+            Guid id,
+            Guid organizationId,
+            bool tracking = true,
+            CancellationToken cancellationToken = default)
+        {
+            var query = _context.DataSourceConfigs
+                .Where(x => x.Id == id && x.OrganizationId == organizationId && x.IsActive);
+
+            return tracking
+                ? await query.FirstOrDefaultAsync(cancellationToken)
+                : await query.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
+        }
+
         public async Task<DataSourceConfig?> GetByNameAsync(
             string sourceName,
             Guid organizationId,

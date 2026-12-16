@@ -1,7 +1,5 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using PrivacyGuard.Data;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Helpers;
@@ -21,16 +19,13 @@ namespace PrivacyGuard.Controllers
     public class DataPrincipalController : ControllerBase
     {
         private readonly IDataPrincipalService _dataPrincipalService;
-        private readonly ApplicationDbContext _dbContext;
         private readonly IAccessScopeService _accessScopeService;
 
         public DataPrincipalController(
             IDataPrincipalService dataPrincipalService,
-            ApplicationDbContext dbContext,
             IAccessScopeService accessScopeService)
         {
             _dataPrincipalService = dataPrincipalService;
-            _dbContext = dbContext;
             _accessScopeService = accessScopeService;
         }
 
@@ -48,11 +43,7 @@ namespace PrivacyGuard.Controllers
                 return (false, Guid.Empty, Guid.Empty, null, Guid.Empty);
             }
 
-            var liveOrgUnitId = await _dbContext.Users
-                .AsNoTracking()
-                .Where(u => u.UserId == userId && u.OrganizationId == orgId && u.IsActive)
-                .Select(u => u.OrgUnitId)
-                .FirstOrDefaultAsync();
+            var liveOrgUnitId = (await _accessScopeService.GetLiveOrgUnitAsync(orgId, userId))?.OrgUnitId;
 
             return (true, orgId, userId, callerRole, liveOrgUnitId ?? Guid.Empty);
         }
@@ -86,9 +77,7 @@ namespace PrivacyGuard.Controllers
             var targetId = requestedUnitId.Value;
 
             // 2. Verify ki requested unit isi organization me exist karti hai aur active hai (dusri org par 403)
-            var unitExistsInOrg = await _dbContext.OrgUnits
-                .AsNoTracking()
-                .AnyAsync(u => u.Id == targetId && u.OrganizationId == orgId && u.IsActive);
+            var unitExistsInOrg = await _accessScopeService.IsActiveUnitInOrganizationAsync(orgId, targetId);
 
             if (!unitExistsInOrg)
                 return (false, null, "Selected organization unit does not exist in your organization or is inactive.");

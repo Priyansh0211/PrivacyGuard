@@ -1,14 +1,8 @@
 using PrivacyGuard.Models;
+using PrivacyGuard.DTOs;
 
 namespace PrivacyGuard.Interfaces.Services
 {
-    /// <summary>Another sync of the same data source holds the lease (worker or a person). Maps to HTTP 409.</summary>
-    public class SyncAlreadyRunningException : InvalidOperationException
-    {
-        public SyncAlreadyRunningException()
-            : base("A sync of this data source is already running. Try again in a few minutes.") { }
-    }
-
     public interface ISchemaSyncService
     {
         /// <summary>
@@ -41,87 +35,10 @@ namespace PrivacyGuard.Interfaces.Services
             Guid organizationId, Guid findingId, Guid? userId, string? note, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Open blocking findings of a source. Step 6 (erasure executors) calls this before running on the
-        /// approved version and stops when the list is not empty.
+        /// Open blocking findings of a source, for every version. The erasure gate (Step 6, IErasureGateService)
+        /// reads the same findings, keeps the ones of the approved version, and also checks the live schema.
         /// </summary>
         Task<List<DriftFindingResponse>> GetBlockingFindingsAsync(
             Guid organizationId, Guid dataSourceId, CancellationToken cancellationToken = default);
     }
-
-    public record DueSyncSource(Guid OrganizationId, Guid DataSourceId, DateTime DueAtUtc);
-
-    public record UpdateSyncSettingsRequest(bool SyncEnabled, int? SyncIntervalHours);
-
-    public record AcknowledgeDriftRequest(string? Note);
-
-    public record SyncSettingsResponse(
-        bool SyncEnabled,
-        int IntervalHours,
-        /// <summary>True when the source has no interval of its own and uses the server default.</summary>
-        bool UsesDefaultInterval,
-        DateTime? LastSyncAttemptAtUtc,
-        string LastSyncStatus,
-        int ConsecutiveFailures,
-        /// <summary>Null when sync is paused or the source has not been scanned once by a person yet.</summary>
-        DateTime? NextSyncDueAtUtc);
-
-    public record SyncRunResponse(
-        Guid Id,
-        Guid DataSourceId,
-        SyncTrigger Trigger,
-        Guid? TriggeredByUserId,
-        SyncRunStatus Status,
-        DateTime StartedAtUtc,
-        DateTime? CompletedAtUtc,
-        int TablesFound,
-        int NewTables,
-        int MissingTables,
-        int FlaggedForReReview,
-        bool SuggestionsRefreshed,
-        int NewSuggestions,
-        int? MappingVersionNumber,
-        int NewFindings,
-        int ResolvedFindings,
-        int OpenBlocking,
-        int OpenWarnings,
-        string? ErrorMessage);
-
-    public record SchemaSyncResult(
-        SyncRunResponse Run,
-        SchemaSyncStatus Status);
-
-    public record SchemaSyncStatus(
-        Guid DataSourceId,
-        SyncSettingsResponse Settings,
-        SyncRunResponse? LastRun,
-        int? ApprovedVersionNumber,
-        int OpenBlocking,
-        int OpenWarnings,
-        /// <summary>True while open blocking findings exist: erasure on the approved version would fail or miss data.</summary>
-        bool ErasureBlocked);
-
-    public record DriftFindingResponse(
-        Guid Id,
-        Guid DataSourceId,
-        Guid MappingVersionId,
-        int MappingVersionNumber,
-        DriftKind Kind,
-        DriftSeverity Severity,
-        string SchemaName,
-        string TableName,
-        string? ColumnName,
-        string Detail,
-        DriftFindingStatus Status,
-        bool IsBlocking,
-        DateTime FirstDetectedAtUtc,
-        DateTime LastSeenAtUtc,
-        DateTime? ResolvedAtUtc,
-        Guid? AcknowledgedByUserId,
-        DateTime? AcknowledgedAtUtc,
-        string? AcknowledgeNote);
-
-    public record DriftListResponse(
-        int OpenBlocking,
-        int OpenWarnings,
-        List<DriftFindingResponse> Items);
 }

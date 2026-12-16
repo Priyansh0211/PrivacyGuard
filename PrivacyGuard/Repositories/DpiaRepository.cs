@@ -1,7 +1,7 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using PrivacyGuard.Data;
 using PrivacyGuard.DTOs;
-using PrivacyGuard.Interfaces;
+using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Models;
 
 namespace PrivacyGuard.Repositories

@@ -129,6 +129,15 @@ namespace PrivacyGuard.Repositories
         {
             return await _context.Organizations.AnyAsync(o => o.OrganizationId == organizationId && o.IsActive);
         }
+
+        public async Task<string?> GetOrganizationNameAsync(Guid organizationId)
+        {
+            return await _context.Organizations
+                .AsNoTracking()
+                .Where(o => o.OrganizationId == organizationId)
+                .Select(o => o.Name)
+                .FirstOrDefaultAsync();
+        }
         public async Task UpdateUserAsync(User user)
         {
             await _context.SaveChangesAsync();

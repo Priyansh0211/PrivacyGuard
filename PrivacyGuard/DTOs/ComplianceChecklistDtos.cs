@@ -1,5 +1,23 @@
 namespace PrivacyGuard.DTOs
 {
+    /// <summary>Record counts of one organization that the compliance checklist is built from.</summary>
+    public sealed record ComplianceChecklistCounts(
+        int InventoryCount,
+        int PublishedNoticeCount,
+        int ConsentRecordCount,
+        int ProcessorCount,
+        int ActiveRetentionPolicyCount,
+        int PrivacyRequestCount,
+        int OpenPrivacyRequestCount,
+        int GrievanceCount,
+        int OpenGrievanceCount,
+        int BreachCount,
+        int OpenBreachCount,
+        int DpiaCount,
+        int ApprovedDpiaCount,
+        int OverdueDpiaCount,
+        int AuditEventCount);
+
     public class ComplianceChecklistDto
     {
         public int TotalItems { get; set; }

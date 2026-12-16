@@ -1,6 +1,8 @@
 using Npgsql;
 using NpgsqlTypes;
 using PrivacyGuard.Models;
+using PrivacyGuard.DTOs;
+using PrivacyGuard.Interfaces.Connectors;
 
 namespace PrivacyGuard.Connectors
 {
@@ -216,6 +218,54 @@ WHERE con.contype = 'f'
 
             await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
             return await ConnectorText.ReadSampleAsync(reader, columnNames, cancellationToken);
+        }
+
+        public async Task<List<string>> FindLookupKeysAsync(
+            string connectionString, string schemaName, string tableName, string keyColumn, string matchColumn,
+            IReadOnlyList<object> values, bool ignoreCase, int maxKeys, CancellationToken cancellationToken)
+        {
+            if (values.Count == 0) return new List<string>();
+
+            await using var conn = new NpgsqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+
+            // PostgreSQL compares text with case, so e-mail is matched on lower(column).
+            var column = Quote(matchColumn);
+            var target = ignoreCase ? $"lower({column}::text)" : column;
+            var names = values.Select((_, i) => "@v" + i).ToList();
+            var sql = $"SELECT DISTINCT {Quote(keyColumn)} FROM {Quote(schemaName)}.{Quote(tableName)} " +
+                      $"WHERE {target} IN ({string.Join(", ", names)}) AND {Quote(keyColumn)} IS NOT NULL LIMIT @max";
+            await using var cmd = new NpgsqlCommand(sql, conn) { CommandTimeout = 30 };
+            cmd.Parameters.AddWithValue("@max", Math.Clamp(maxKeys, 1, 50));
+            for (var i = 0; i < values.Count; i++)
+                cmd.Parameters.AddWithValue(names[i], ignoreCase && values[i] is string s ? s.ToLowerInvariant() : values[i]);
+
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            return await ConnectorText.ReadKeysAsync(reader, cancellationToken);
+        }
+
+        public async Task<List<Dictionary<string, string?>>> ReadRowsByKeyAsync(
+            string connectionString, string schemaName, string tableName, string keyColumn,
+            IReadOnlyList<string> columns, IReadOnlyList<string> keyValues, int maxRows, CancellationToken cancellationToken)
+        {
+            if (keyValues.Count == 0 || columns.Count == 0) return new List<Dictionary<string, string?>>();
+
+            await using var conn = new NpgsqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+
+            // "unknown" typed parameters: PostgreSQL reads them as the key column's own type (int, uuid, text...),
+            // so the comparison works and the index on the key column is still used.
+            var names = keyValues.Select((_, i) => "@k" + i).ToList();
+            var select = string.Join(", ", columns.Select(Quote));
+            var sql = $"SELECT {select} FROM {Quote(schemaName)}.{Quote(tableName)} " +
+                      $"WHERE {Quote(keyColumn)} IN ({string.Join(", ", names)}) LIMIT @max";
+            await using var cmd = new NpgsqlCommand(sql, conn) { CommandTimeout = 60 };
+            cmd.Parameters.AddWithValue("@max", Math.Clamp(maxRows, 1, 100000));
+            for (var i = 0; i < keyValues.Count; i++)
+                cmd.Parameters.Add(new NpgsqlParameter(names[i], NpgsqlTypes.NpgsqlDbType.Unknown) { Value = keyValues[i] });
+
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            return await ConnectorText.ReadRowsAsync(reader, cancellationToken);
         }
 
         private static string Quote(string name) => "\"" + name.Replace("\"", "\"\"") + "\"";

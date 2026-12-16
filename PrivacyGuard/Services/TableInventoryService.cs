@@ -1,19 +1,16 @@
-using System.Text.Json;
-using Microsoft.AspNetCore.DataProtection;
+﻿using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using PrivacyGuard.Connectors;
-using PrivacyGuard.Data;
+using PrivacyGuard.DTOs;
+using PrivacyGuard.Helpers;
+using PrivacyGuard.Interfaces.Connectors;
+using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
-using PrivacyGuard.Services.Inventory;
 
 namespace PrivacyGuard.Services
 {
     public class TableInventoryService : ITableInventoryService
     {
-        // Same purpose string as DataSourceService, so the saved logins decrypt here too.
-        private const string ProtectorPurpose = "Kavach.DataSource.ConnectionStrings.v1";
-
         /// <summary>Above this, ask the DBA to limit the login to the schemas that matter.</summary>
         private const int MaxTablesPerScan = 5000;
 
@@ -23,23 +20,20 @@ namespace PrivacyGuard.Services
         private const string AutoExclusionReason =
             "Accepted Kavach suggestion: no personal columns or links to people found.";
 
-        private readonly ApplicationDbContext _context;
-        private readonly IDataProtector _protector;
-        private readonly ISourceConnectorFactory _connectors;
-        private readonly ConnectorNetworkGuard _networkGuard;
+        private readonly ITableScopeRepository _tableScopes;
+        private readonly IDataSourceRepository _dataSources;
+        private readonly ISourceConnectionResolver _connectionResolver;
         private readonly ILogger<TableInventoryService> _logger;
 
         public TableInventoryService(
-            ApplicationDbContext context,
-            IDataProtectionProvider dataProtectionProvider,
-            ISourceConnectorFactory connectors,
-            ConnectorNetworkGuard networkGuard,
+            ITableScopeRepository tableScopes,
+            IDataSourceRepository dataSources,
+            ISourceConnectionResolver connectionResolver,
             ILogger<TableInventoryService> logger)
         {
-            _context = context;
-            _protector = dataProtectionProvider.CreateProtector(ProtectorPurpose);
-            _connectors = connectors;
-            _networkGuard = networkGuard;
+            _tableScopes = tableScopes;
+            _dataSources = dataSources;
+            _connectionResolver = connectionResolver;
             _logger = logger;
         }
 
@@ -48,19 +42,15 @@ namespace PrivacyGuard.Services
             Guid dataSourceId,
             CancellationToken cancellationToken = default)
         {
-            var ds = await _context.DataSourceConfigs
-                .FirstOrDefaultAsync(x => x.Id == dataSourceId && x.OrganizationId == organizationId && x.IsActive, cancellationToken)
+            var ds = await _dataSources.FindActiveAsync(dataSourceId, organizationId, tracking: true, cancellationToken)
                 ?? throw new KeyNotFoundException("Data source not found.");
 
             if (ds.DbType == DataSourceDbType.Internal)
                 throw new InvalidOperationException("The internal Kavach source has no tables to scan.");
-            if (!_connectors.Supports(ds.DbType))
-                throw new InvalidOperationException($"Table inventory is not available for '{ds.DbType}' sources.");
-            if (ds.ConnectionMode != ConnectorModes.DirectTls)
-                throw new InvalidOperationException($"Connection mode '{ds.ConnectionMode}' is not available yet.");
 
-            var connector = _connectors.Get(ds.DbType);
-            var connStr = await ResolveDiscoveryConnectionAsync(ds, connector, cancellationToken);
+            var resolved = await _connectionResolver.ResolveDiscoveryAsync(ds, "Table inventory", cancellationToken);
+            var connector = resolved.Connector;
+            var connStr = resolved.ConnectionString;
 
             List<SourceTable> tables;
             List<SourceColumn> columns;
@@ -100,9 +90,7 @@ namespace PrivacyGuard.Services
                 .GroupBy(c => TableClassifier.Key(c.SchemaName, c.TableName), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
 
-            var existing = await _context.TableScopes
-                .Where(t => t.DataSourceId == ds.Id && t.OrganizationId == organizationId)
-                .ToListAsync(cancellationToken);
+            var existing = await _tableScopes.GetByDataSourceAsync(organizationId, ds.Id, cancellationToken);
             var existingByKey = existing.ToDictionary(
                 t => TableClassifier.Key(t.SchemaName, t.TableName), StringComparer.OrdinalIgnoreCase);
 
@@ -135,7 +123,7 @@ namespace PrivacyGuard.Services
                         FirstSeenAtUtc = now,
                         CreatedAtUtc = now
                     };
-                    _context.TableScopes.Add(row);
+                    _tableScopes.Add(row);
                     newTables++;
                 }
                 else
@@ -179,7 +167,8 @@ namespace PrivacyGuard.Services
 
             try
             {
-                await _context.SaveChangesAsync(cancellationToken);
+                // Saves the TableScope rows and the data source's scan time together (same DbContext).
+                await _tableScopes.SaveChangesAsync(cancellationToken);
             }
             catch (DbUpdateException ex)
             {
@@ -197,41 +186,11 @@ namespace PrivacyGuard.Services
             TableInventoryQuery query,
             CancellationToken cancellationToken = default)
         {
-            var q = _context.TableScopes
-                .AsNoTracking()
-                .Include(t => t.DataSource)
-                .Where(t => t.OrganizationId == organizationId && t.DataSource != null && t.DataSource.IsActive);
+            // The summary counts the whole source (or all sources); the filters only narrow the list.
+            var summary = Summarize(await _tableScopes.GetSummaryRowsAsync(
+                organizationId, query.DataSourceId, query.IncludeMissing, cancellationToken));
 
-            if (query.DataSourceId.HasValue)
-                q = q.Where(t => t.DataSourceId == query.DataSourceId.Value);
-            if (!query.IncludeMissing)
-                q = q.Where(t => !t.IsMissingInLatestScan);
-
-            var summary = Summarize(await q.Select(t => new SummaryRow(
-                t.SuggestedCategory, t.Sensitivity, t.IsPossibleBackup, t.Decision, t.NeedsReReview, t.IsMissingInLatestScan))
-                .ToListAsync(cancellationToken));
-
-            if (query.Category.HasValue)
-                q = q.Where(t => t.SuggestedCategory == query.Category.Value);
-            if (query.Decision.HasValue)
-                q = q.Where(t => t.Decision == query.Decision.Value);
-            if (query.OnlyNeedsReReview)
-                q = q.Where(t => t.NeedsReReview);
-            if (!string.IsNullOrWhiteSpace(query.Search))
-            {
-                var s = query.Search.Trim();
-                if (s.Length > 128) s = s[..128];
-                q = q.Where(t => t.TableName.Contains(s) || t.SchemaName.Contains(s));
-            }
-
-            var rows = await q
-                .OrderBy(t => t.DataSource!.SourceName)
-                .ThenBy(t => t.SuggestedCategory == TableCategory.DirectPersonal ? 0
-                           : t.SuggestedCategory == TableCategory.LinkedPersonal ? 1
-                           : t.SuggestedCategory == TableCategory.Unknown ? 2 : 3)
-                .ThenBy(t => t.SchemaName)
-                .ThenBy(t => t.TableName)
-                .ToListAsync(cancellationToken);
+            var rows = await _tableScopes.SearchAsync(organizationId, query, cancellationToken);
 
             return new TableInventoryListResponse(summary, rows.Select(MapToResponse).ToList());
         }
@@ -246,10 +205,7 @@ namespace PrivacyGuard.Services
             if (!Enum.IsDefined(request.Decision))
                 throw new ArgumentException("Unknown decision.");
 
-            var row = await _context.TableScopes
-                .Include(t => t.DataSource)
-                .FirstOrDefaultAsync(t => t.Id == tableScopeId && t.OrganizationId == organizationId
-                                          && t.DataSource != null && t.DataSource.IsActive, cancellationToken);
+            var row = await _tableScopes.GetActiveByIdAsync(organizationId, tableScopeId, cancellationToken);
             if (row == null)
                 return null;
 
@@ -284,7 +240,7 @@ namespace PrivacyGuard.Services
             row.NeedsReReview = false;
             row.UpdatedAtUtc = now;
 
-            await _context.SaveChangesAsync(cancellationToken);
+            await _tableScopes.SaveChangesAsync(cancellationToken);
             return MapToResponse(row);
         }
 
@@ -294,15 +250,11 @@ namespace PrivacyGuard.Services
             Guid? userId,
             CancellationToken cancellationToken = default)
         {
-            var exists = await _context.DataSourceConfigs.AnyAsync(
-                x => x.Id == dataSourceId && x.OrganizationId == organizationId && x.IsActive, cancellationToken);
-            if (!exists)
+            var ds = await _dataSources.FindActiveAsync(dataSourceId, organizationId, tracking: false, cancellationToken);
+            if (ds == null)
                 throw new KeyNotFoundException("Data source not found.");
 
-            var pending = await _context.TableScopes
-                .Where(t => t.DataSourceId == dataSourceId && t.OrganizationId == organizationId
-                            && t.Decision == ScopeDecision.Pending && !t.IsMissingInLatestScan)
-                .ToListAsync(cancellationToken);
+            var pending = await _tableScopes.GetPendingAsync(organizationId, dataSourceId, cancellationToken);
 
             var now = DateTime.UtcNow;
             int inScope = 0, outOfScope = 0, left = 0;
@@ -335,62 +287,23 @@ namespace PrivacyGuard.Services
             }
 
             if (inScope + outOfScope > 0)
-                await _context.SaveChangesAsync(cancellationToken);
+                await _tableScopes.SaveChangesAsync(cancellationToken);
 
             return new AcceptSuggestionsResult(inScope, outOfScope, left);
         }
 
         // ------------------------------------------------------------------------------------
 
-        private async Task<string> ResolveDiscoveryConnectionAsync(
-            DataSourceConfig ds, ISourceConnector connector, CancellationToken cancellationToken)
-        {
-            var protectedConn = ds.EncryptedDiscoveryConnStr ?? ds.EncryptedExecutionConnStr;
-            if (string.IsNullOrWhiteSpace(protectedConn))
-                throw new InvalidOperationException("No read-only login is saved for this data source.");
-
-            string connStr;
-            try
-            {
-                connStr = _protector.Unprotect(protectedConn);
-            }
-            catch (System.Security.Cryptography.CryptographicException)
-            {
-                throw new InvalidOperationException(
-                    "The saved login can no longer be decrypted. Edit the data source and enter the password again.");
-            }
-
-            connector.Validate(connStr);
-            await _networkGuard.EnsureAllowedAsync(connector.Parse(connStr).Host, cancellationToken);
-            return connStr;
-        }
-
         private async Task<TableInventorySummary> BuildSummaryAsync(
             Guid organizationId, Guid dataSourceId, CancellationToken cancellationToken)
         {
-            var rows = await _context.TableScopes
-                .AsNoTracking()
-                .Where(t => t.OrganizationId == organizationId && t.DataSourceId == dataSourceId && !t.IsMissingInLatestScan)
-                .Select(t => new SummaryRow(t.SuggestedCategory, t.Sensitivity, t.IsPossibleBackup, t.Decision, t.NeedsReReview, t.IsMissingInLatestScan))
-                .ToListAsync(cancellationToken);
-            var summary = Summarize(rows);
-
-            var missing = await _context.TableScopes.CountAsync(
-                t => t.OrganizationId == organizationId && t.DataSourceId == dataSourceId && t.IsMissingInLatestScan,
-                cancellationToken);
-
+            var summary = Summarize(await _tableScopes.GetSummaryRowsAsync(
+                organizationId, dataSourceId, includeMissing: false, cancellationToken));
+            var missing = await _tableScopes.CountMissingAsync(organizationId, dataSourceId, cancellationToken);
             return summary with { Missing = missing };
         }
 
-        private sealed record SummaryRow(
-            TableCategory Category,
-            TableSensitivity Sensitivity,
-            bool IsPossibleBackup,
-            ScopeDecision Decision,
-            bool NeedsReReview,
-            bool IsMissing);
-
-        private static TableInventorySummary Summarize(List<SummaryRow> rows) => new(
+        private static TableInventorySummary Summarize(List<TableScopeSummaryRow> rows) => new(
             Total: rows.Count(r => !r.IsMissing),
             DirectPersonal: rows.Count(r => !r.IsMissing && r.Category == TableCategory.DirectPersonal),
             LinkedPersonal: rows.Count(r => !r.IsMissing && r.Category == TableCategory.LinkedPersonal),

@@ -1,6 +1,6 @@
 ﻿using PrivacyGuard.DTOs;
 
-namespace PrivacyGuard.Interfaces
+namespace PrivacyGuard.Interfaces.Repositories
 {
     public interface IUserDashboardRepository
     {

@@ -1,28 +1,28 @@
-﻿using Microsoft.EntityFrameworkCore;
-using PrivacyGuard.Data;
+﻿using PrivacyGuard.DTOs;
 using PrivacyGuard.Helpers;
+using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
 
 namespace PrivacyGuard.Services
 {
     public class AccessScopeService : IAccessScopeService
     {
-        private readonly ApplicationDbContext _context;
+        private readonly IOrgUnitRepository _orgUnits;
+        private readonly IUserRepository _users;
+        private readonly IRoleRepository _roles;
 
-        public AccessScopeService(ApplicationDbContext context)
+        public AccessScopeService(IOrgUnitRepository orgUnits, IUserRepository users, IRoleRepository roles)
         {
-            _context = context;
+            _orgUnits = orgUnits;
+            _users = users;
+            _roles = roles;
         }
         public async Task<HashSet<Guid>?> GetAllowedUnitIdsAsync(Guid organizationId, string? callerRole, Guid callerUnitId)
         {
             if (!RoleGuard.IsBranchScoped(callerRole, callerUnitId))
                 return null; // org-wide
 
-            var units = await _context.OrgUnits
-                .AsNoTracking()
-                .Where(o => o.OrganizationId == organizationId)
-                .Select(o => new { o.Id, o.ParentId })
-                .ToListAsync();
+            var units = await _orgUnits.GetHierarchyAsync(organizationId);
 
             var result = new HashSet<Guid>();
 
@@ -56,18 +56,14 @@ namespace PrivacyGuard.Services
             if (RoleGuard.IsSuperRole(callerRole))
                 return true;
 
-            var rolePermissionIds = _context.RolePermissions
-                .Where(rp => rp.RoleId == roleId)
-                .Select(rp => rp.PermissionId);
-
-            var callerPermissionIds =
-                from u in _context.Users
-                where u.UserId == callerUserId
-                join rp in _context.RolePermissions on u.RoleId equals rp.RoleId
-                select rp.PermissionId;
-
             // Role me aisi koi permission nahi honi chahiye jo caller ke paas nahi hai
-            return !await rolePermissionIds.Except(callerPermissionIds).AnyAsync();
+            return !await _roles.RoleHasPermissionOutsideUserAsync(roleId, callerUserId);
         }
+
+        public Task<UserOrgUnitInfo?> GetLiveOrgUnitAsync(Guid organizationId, Guid userId) =>
+            _users.GetLiveOrgUnitAsync(userId, organizationId);
+
+        public Task<bool> IsActiveUnitInOrganizationAsync(Guid organizationId, Guid orgUnitId) =>
+            _orgUnits.ExistsActiveAsync(orgUnitId, organizationId);
     }
 }

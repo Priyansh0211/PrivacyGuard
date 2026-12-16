@@ -14,6 +14,13 @@ namespace PrivacyGuard.Interfaces.Repositories
             Guid organizationId,
             CancellationToken cancellationToken = default);
 
+        /// <summary>Active source by id, without its field mappings. tracking=false for read-only use.</summary>
+        Task<DataSourceConfig?> FindActiveAsync(
+            Guid id,
+            Guid organizationId,
+            bool tracking = true,
+            CancellationToken cancellationToken = default);
+
         Task<DataSourceConfig?> GetByNameAsync(
             string sourceName,
             Guid organizationId,
