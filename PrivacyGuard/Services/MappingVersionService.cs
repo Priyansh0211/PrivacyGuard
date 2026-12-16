@@ -19,6 +19,8 @@ namespace PrivacyGuard.Services
         private readonly ISchemaFieldMappingRepository _mappings;
         private readonly ITableScopeRepository _tableScopes;
         private readonly IColumnSuggestionRepository _suggestions;
+        private readonly IUserRepository _users;
+        private readonly INotificationService _notifications;
         private readonly ILogger<MappingVersionService> _logger;
         private readonly bool _enforce;
         private readonly bool _allowSelfApproval;
@@ -29,6 +31,8 @@ namespace PrivacyGuard.Services
             ISchemaFieldMappingRepository mappings,
             ITableScopeRepository tableScopes,
             IColumnSuggestionRepository suggestions,
+            IUserRepository users,
+            INotificationService notifications,
             IConfiguration configuration,
             ILogger<MappingVersionService> logger)
         {
@@ -37,6 +41,8 @@ namespace PrivacyGuard.Services
             _mappings = mappings;
             _tableScopes = tableScopes;
             _suggestions = suggestions;
+            _users = users;
+            _notifications = notifications;
             _logger = logger;
             _enforce = configuration.GetValue<bool?>("MappingApproval:Enforce") ?? true;
             _allowSelfApproval = configuration.GetValue<bool?>("MappingApproval:AllowSelfApproval") ?? false;
@@ -79,6 +85,20 @@ namespace PrivacyGuard.Services
             var rows = await _versions.ListAsync(organizationId, dataSourceId, cancellationToken);
 
             return rows.Select(ToSummary).ToList();
+        }
+
+        public async Task<List<PendingMappingVersionItem>> ListPendingAsync(
+            Guid organizationId, Guid currentUserId, CancellationToken cancellationToken = default)
+        {
+            var rows = await _versions.ListPendingByOrganizationAsync(organizationId, cancellationToken);
+            var names = await _users.GetUserNamesAsync(organizationId, rows.Select(v => v.SubmittedByUserId), cancellationToken);
+
+            return rows.Select(v => new PendingMappingVersionItem(
+                ToSummary(v),
+                v.DataSource?.SourceName ?? "(unknown source)",
+                v.DataSource?.DbType ?? DataSourceDbType.Internal,
+                names.GetValueOrDefault(v.SubmittedByUserId),
+                _allowSelfApproval || v.SubmittedByUserId != currentUserId)).ToList();
         }
 
         public async Task<MappingVersionDetail?> GetAsync(
@@ -185,6 +205,8 @@ namespace PrivacyGuard.Services
                     "Another version was submitted for this data source at the same time. Reload and check its status.");
             }
 
+            await NotifyApproversAsync(version, ds.SourceName, userId, cancellationToken);
+
             return new SubmitMappingVersionResult(true, ToSummary(version), errors, warnings);
         }
 
@@ -201,6 +223,7 @@ namespace PrivacyGuard.Services
             version.DecidedByUserId = userId;
             version.DecidedAtUtc = DateTime.UtcNow;
             await _versions.SaveChangesAsync(cancellationToken);
+            await ClearAlertsAsync(version, cancellationToken);
             return ToSummary(version);
         }
 
@@ -251,6 +274,7 @@ namespace PrivacyGuard.Services
             await _versions.SaveChangesAsync(cancellationToken);
 
             await tx.CommitAsync(cancellationToken);
+            await ClearAlertsAsync(version, cancellationToken);
             return ToSummary(version);
         }
 
@@ -272,12 +296,68 @@ namespace PrivacyGuard.Services
             version.DecidedAtUtc = DateTime.UtcNow;
             version.DecisionNote = cleaned;
             await _versions.SaveChangesAsync(cancellationToken);
+            await ClearAlertsAsync(version, cancellationToken);
             return ToSummary(version);
         }
 
         // ------------------------------------------------------------------ helpers
 
         private static readonly JsonSerializerOptions ReadOptions = new() { PropertyNameCaseInsensitive = true };
+
+        private const string NotificationEntityType = "MappingVersion";
+
+        /// <summary>
+        /// Tells every approver that a version waits for them. The version is already saved, so a problem here
+        /// (mail server down, no approver found) is logged and never turns a good submit into an error.
+        /// </summary>
+        private async Task NotifyApproversAsync(
+            MappingVersion version, string dataSourceName, Guid submitterUserId, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var names = await _users.GetUserNamesAsync(
+                    version.OrganizationId, new[] { submitterUserId }, cancellationToken);
+                var submitter = names.GetValueOrDefault(submitterUserId) ?? "A team member";
+
+                var message = $"{submitter} submitted mapping version v{version.VersionNumber} of '{dataSourceName}' " +
+                              $"({version.MappingCount} columns in {version.TableCount} tables) for your approval.";
+                if (!string.IsNullOrWhiteSpace(version.SubmitNote))
+                    message += $" Note: {version.SubmitNote}";
+
+                await _notifications.NotifyUsersWithPermissionAsync(
+                    version.OrganizationId,
+                    "Mapping.Approve",
+                    // With self-approval on, the submitter may be the approver too, so they are not left out.
+                    _allowSelfApproval ? null : submitterUserId,
+                    new NotificationContent(
+                        NotificationType.MappingApprovalRequested,
+                        "Mapping approval requested",
+                        message,
+                        NotificationEntityType,
+                        version.Id,
+                        version.DataSourceId),
+                    cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex,
+                    "Approvers could not be notified about mapping version {VersionId}.", version.Id);
+            }
+        }
+
+        /// <summary>The version is decided or withdrawn: its "waiting for approval" alerts stop showing as unread.</summary>
+        private async Task ClearAlertsAsync(MappingVersion version, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await _notifications.MarkRelatedAsReadAsync(
+                    version.OrganizationId, NotificationEntityType, version.Id, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Alerts of mapping version {VersionId} could not be cleared.", version.Id);
+            }
+        }
 
         private async Task<DataSourceConfig> GetDataSourceAsync(
             Guid organizationId, Guid dataSourceId, CancellationToken cancellationToken) =>

@@ -225,6 +225,8 @@ builder.Services.AddScoped<ISchemaFieldMappingService, SchemaFieldMappingService
 builder.Services.AddScoped<ITableInventoryService, TableInventoryService>();
 builder.Services.AddScoped<IColumnSuggestionService, ColumnSuggestionService>();
 builder.Services.AddScoped<IMappingVersionService, MappingVersionService>();
+builder.Services.AddScoped<INotificationRepository, NotificationRepository>();
+builder.Services.AddScoped<INotificationService, NotificationService>();
 builder.Services.AddScoped<ISchemaSyncService, SchemaSyncService>();
 builder.Services.AddScoped<IErasureGateService, ErasureGateService>();
 builder.Services.AddHostedService<SchemaSyncBackgroundService>();
