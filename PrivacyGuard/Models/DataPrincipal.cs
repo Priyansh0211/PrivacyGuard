@@ -36,6 +36,10 @@ namespace PrivacyGuard.Models
         [MaxLength(50)]
         public string? ConsumerNo { get; set; }
 
+        /// <summary>The person's own id in the customer's system (ERP/HMIS). Set by ingestion; used to update, not duplicate, on the next load.</summary>
+        [MaxLength(100)]
+        public string? ExternalReferenceId { get; set; }
+
         [MaxLength(100)]
         public string? DisplayName { get; set; }
 
