@@ -13,9 +13,16 @@ namespace PrivacyGuard.Helpers
     /// </summary>
     public static class PersonalDataDictionary
     {
-        private const RegexOptions Opts = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled;
+        // NonBacktracking: match time grows only with input length, so these patterns can never hang.
+        // No timeout is needed. A short timeout fired falsely on slow or busy machines and under the
+        // debugger, and the RegexMatchTimeoutException failed the whole Table Inventory scan.
+        private const RegexOptions Opts = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
+        private static readonly TimeSpan NoTimeout = Regex.InfiniteMatchTimeout;
 
-        private static Regex Token(string body) => new($"(^|_)({body})(_|$)", Opts, TimeSpan.FromMilliseconds(100));
+        /// <summary>Longer than any SQL Server (128), MySQL (64) or PostgreSQL (63) identifier.</summary>
+        private const int MaxNameLength = 256;
+
+        private static Regex Token(string body) => new($"(^|_)({body})(_|$)", Opts, NoTimeout);
 
         private static readonly (Regex Pattern, ColumnSignal Signal)[] ColumnRules =
         {
@@ -55,7 +62,7 @@ namespace PrivacyGuard.Helpers
                 new ColumnSignal("Person name", SignalStrength.Strong, false, PersonalDataField.PersonName, 90)),
 
             // ---- Weak: personal only when the table is about people ----
-            (new Regex(@"^(name|nm)$", Opts, TimeSpan.FromMilliseconds(100)), new ColumnSignal("Name", SignalStrength.Weak, false, PersonalDataField.PersonName, 80)),
+            (new Regex(@"^(name|nm)$", Opts, NoTimeout), new ColumnSignal("Name", SignalStrength.Weak, false, PersonalDataField.PersonName, 80)),
             (Token(@"gender|sex"), new ColumnSignal("Gender", SignalStrength.Weak, false, PersonalDataField.Gender, 85)),
             (Token(@"photo(graph)?|profile_?(pic|image|photo)|signature(_?image)?"), new ColumnSignal("Photo or signature", SignalStrength.Weak, false, PersonalDataField.Photo, 75)),
             (Token(@"age"), new ColumnSignal("Age", SignalStrength.Weak, false, PersonalDataField.Age, 70)),
@@ -64,22 +71,24 @@ namespace PrivacyGuard.Helpers
         /// <summary>Columns that are not personal even though a rule would match (ip_address, file_name ...).</summary>
         private static readonly Regex FalsePositive = new(
             @"(^|_)(ip|mac|web|url|server|host|email_template|file|table|column|course|book|room|product|item|company|org|department|dept|branch|college|school|hospital|ward|bank|city|state|country|hostel|office|campus|building|venue|vendor|supplier|warehouse|site|event|program|programme|scheme)_?(address|name|addr)(_|$)",
-            Opts, TimeSpan.FromMilliseconds(100));
+            Opts, NoTimeout);
 
         /// <summary>A column that identifies a person and links rows to them (used for "Linked personal").</summary>
         private static readonly Regex PersonKey = new(
             @"(^|_)((student|stud|patient|member|employee|emp|staff|user|customer|person|applicant|candidate|resident|guardian|principal|beneficiary|consumer|subscriber|citizen|faculty|teacher|alumni|visitor)_?(id|no|code|num|number|key)|roll_?no|enrol(l)?ment_?(no|number|id)?|admission_?(no|number|id)|registration_?(no|number)|reg_?no|uhid|mrn|ipd_?no|opd_?no|prn|library_?card_?(no|number|id)?|member_?card_?(no|id)?)(_|$)",
-            Opts, TimeSpan.FromMilliseconds(100));
+            Opts, NoTimeout);
 
         /// <summary>Table names that are about people. Makes weak signals (a bare "name") count.</summary>
         private static readonly Regex PersonTable = new(
             @"(^|_)(students?|studs?|patients?|members?|employees?|emps?|staffs?|users?|customers?|persons?|people|applicants?|candidates?|residents?|guardians?|parents?|contacts?|faculty|faculties|teachers?|alumni|visitors?|beneficiar(y|ies)|consumers?|subscribers?|doctors?|nurses?|admissions?|registrations?|profiles?|accounts?_?holders?)(_|$)",
-            Opts, TimeSpan.FromMilliseconds(100));
+            Opts, NoTimeout);
+
+        private static readonly Regex MultiUnderscore = new("_+", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, NoTimeout);
 
         /// <summary>Backups and old copies: personal data that is easy to forget during erasure.</summary>
         private static readonly Regex BackupTable = new(
             @"((^|_)(bak|backup|bkp|old|copy|tmp|temp|archive|archived|arch|dump|del|deleted)(_|$)|_\d{4}$|_\d{6,8}$|(^|_)(copy|backup)_?of(_|$))",
-            Opts, TimeSpan.FromMilliseconds(100));
+            Opts, NoTimeout);
 
         public static ColumnSignal? MatchColumn(string columnName)
         {
@@ -105,6 +114,7 @@ namespace PrivacyGuard.Helpers
         public static string ToSnake(string name)
         {
             if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+            if (name.Length > MaxNameLength) name = name[..MaxNameLength];
 
             var sb = new System.Text.StringBuilder(name.Length + 8);
             for (var i = 0; i < name.Length; i++)
@@ -128,7 +138,7 @@ namespace PrivacyGuard.Helpers
                 }
             }
 
-            var collapsed = Regex.Replace(sb.ToString(), "_+", "_");
+            var collapsed = MultiUnderscore.Replace(sb.ToString(), "_");
             return collapsed.Trim('_');
         }
     }

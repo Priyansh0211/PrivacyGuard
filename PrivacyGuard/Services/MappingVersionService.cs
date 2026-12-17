@@ -45,7 +45,9 @@ namespace PrivacyGuard.Services
             _notifications = notifications;
             _logger = logger;
             _enforce = configuration.GetValue<bool?>("MappingApproval:Enforce") ?? true;
-            _allowSelfApproval = configuration.GetValue<bool?>("MappingApproval:AllowSelfApproval") ?? false;
+            // Do aankhon ka niyam hamesha laagu: jisne version submit kiya wo approve nahi karega.
+            // (Pehle "MappingApproval:AllowSelfApproval" se band ho sakta tha; ab wo setting nahi padhi jaati.)
+            _allowSelfApproval = false;
         }
 
         public bool IsApprovalRequired(DataSourceDbType dbType) =>

@@ -1,4 +1,5 @@
-﻿using PrivacyGuard.Models;
+﻿using PrivacyGuard.Helpers;
+using PrivacyGuard.Models;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -335,6 +336,8 @@ namespace PrivacyGuard.Data
                 new() { ModuleName = "Multi-DB Connector", ActionName = "View Compliance Jobs",    SystemName = "ComplianceJob.View" },
                 new() { ModuleName = "Multi-DB Connector", ActionName = "Run Compliance Jobs",     SystemName = "ComplianceJob.Run" },
                 new() { ModuleName = "Multi-DB Connector", ActionName = "Approve Compliance Jobs", SystemName = "ComplianceJob.Approve" },
+                new() { ModuleName = "Data Ingestion",     ActionName = "View Ingestion Jobs",     SystemName = "Ingestion.View" },
+                new() { ModuleName = "Data Ingestion",     ActionName = "Manage Ingestion",        SystemName = "Ingestion.Manage" },
             };
 
             var wantedNames = wanted.Select(w => w.SystemName).ToList();
@@ -350,9 +353,11 @@ namespace PrivacyGuard.Data
                 context.SaveChanges();
             }
 
-            // Existing SuperAdmin / SystemAdmin roles ko bhi naye permissions do
+            // Existing SuperAdmin / SystemAdmin roles ko bhi naye permissions do,
+            // approval wali chhod kar: wo sirf DPO ki hain (EnsureDpoApprovalRights).
+            var superWanted = wantedNames.Where(n => !RoleGuard.IsDpoOnlyPermission(n)).ToList();
             var permIds = context.Permissions
-                .Where(p => wantedNames.Contains(p.SystemName))
+                .Where(p => superWanted.Contains(p.SystemName))
                 .Select(p => p.Id)
                 .ToList();
 
@@ -377,6 +382,82 @@ namespace PrivacyGuard.Data
                         PermissionId = pid
                     });
                 }
+            }
+
+            context.SaveChanges();
+        }
+
+        /// <summary>
+        /// Approval sirf DPO aur DeputyDPO de sakte hain (Mapping.Approve, ComplianceJob.Approve).
+        /// Har organization mein: DPO aur DeputyDPO role na hon to banao, dono ko approval + dekhne ki
+        /// permissions do, aur baaki har role (SuperAdmin, Admin, custom...) se approval permissions hata do.
+        /// DeputyDPO role khaali banta hai: DPO chhutti par ho to SuperAdmin kisi ko ye role deta hai.
+        /// Har startup par chalta hai; dobara chalne se kuch duplicate nahi banta.
+        /// </summary>
+        public static void EnsureDpoApprovalRights(ApplicationDbContext context)
+        {
+            // Approver ko approve karne ke liye ye sab dekhna bhi padta hai
+            var approverNeeds = RoleGuard.DpoOnlyPermissionNames
+                .Concat(new[] { "DataSource.View", "ComplianceJob.View" })
+                .ToList();
+
+            var permissions = context.Permissions
+                .Where(p => approverNeeds.Contains(p.SystemName))
+                .ToList();
+            if (permissions.Count == 0) return; // EnsureConnectorPermissions abhi chala nahi
+
+            var dpoOnlyIds = permissions
+                .Where(p => RoleGuard.IsDpoOnlyPermission(p.SystemName))
+                .Select(p => p.Id)
+                .ToHashSet();
+            var approverNeedIds = permissions.Select(p => p.Id).ToList();
+
+            var approverRoles = new[]
+            {
+                (Name: RoleGuard.DpoRole, Description: "Data Protection Officer (DPIA, Breach, Retention, Audit & Consent governance)"),
+                (Name: RoleGuard.DeputyDpoRole, Description: "Approves in place of the DPO while the DPO is unavailable. Assign temporarily and remove afterwards.")
+            };
+
+            foreach (var orgId in context.Organizations.Select(o => o.OrganizationId).ToList())
+            {
+                var roles = context.Roles.Where(r => r.OrganizationId == orgId).ToList();
+                var approverIds = new List<Guid>();
+
+                foreach (var wanted in approverRoles)
+                {
+                    var role = roles.FirstOrDefault(r => string.Equals(r.Name?.Trim(), wanted.Name, StringComparison.OrdinalIgnoreCase));
+                    if (role == null)
+                    {
+                        role = new Role
+                        {
+                            Id = Guid.NewGuid(),
+                            OrganizationId = orgId,
+                            Name = wanted.Name,
+                            Description = wanted.Description,
+                            CreatedAt = DateTime.UtcNow
+                        };
+                        context.Roles.Add(role);
+                        roles.Add(role);
+                    }
+
+                    approverIds.Add(role.Id);
+
+                    var has = context.RolePermissions
+                        .Where(rp => rp.RoleId == role.Id)
+                        .Select(rp => rp.PermissionId)
+                        .ToHashSet();
+
+                    foreach (var pid in approverNeedIds.Where(id => !has.Contains(id)))
+                    {
+                        context.RolePermissions.Add(new RolePermission { Id = Guid.NewGuid(), RoleId = role.Id, PermissionId = pid });
+                    }
+                }
+
+                var otherRoleIds = roles.Where(r => !approverIds.Contains(r.Id)).Select(r => r.Id).ToList();
+                var wrong = context.RolePermissions
+                    .Where(rp => otherRoleIds.Contains(rp.RoleId) && dpoOnlyIds.Contains(rp.PermissionId))
+                    .ToList();
+                context.RolePermissions.RemoveRange(wrong);
             }
 
             context.SaveChanges();
