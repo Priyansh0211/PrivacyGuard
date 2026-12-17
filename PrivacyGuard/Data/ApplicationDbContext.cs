@@ -20,6 +20,8 @@ namespace PrivacyGuard.Data
             nameof(DataPrincipal.Email),
             nameof(DataPrincipal.Mobile),
             nameof(DataPrincipal.ConsumerNo),
+            nameof(DataPrincipal.ExternalReferenceId),
+            nameof(ProviderCredential.EncryptedSecret),
             nameof(DataPrincipal.DateOfBirth),
             nameof(DataPrincipal.PasswordHash),
             nameof(PrincipalIdentifier.Value),
@@ -239,6 +241,10 @@ namespace PrivacyGuard.Data
         public DbSet<ComplianceJob> ComplianceJobs { get; set; }
         public DbSet<ComplianceJobStep> ComplianceJobSteps { get; set; }
 
+        // High-volume ingestion (staging pipeline, webhook, on-prem agent)
+        public DbSet<ProviderCredential> ProviderCredentials { get; set; }
+        public DbSet<IngestionJobRecord> IngestionJobRecords { get; set; }
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
@@ -448,6 +454,26 @@ namespace PrivacyGuard.Data
             modelBuilder.Entity<ComplianceJobStep>()
                 .HasIndex(s => new { s.ComplianceJobId, s.DataSourceId })
                 .IsUnique();
+
+            // Ingestion: the merge looks people up by (organisation, external id) or (organisation, e-mail).
+            // Not unique on purpose: older data may already contain repeats and a unique index would fail the migration.
+            modelBuilder.Entity<DataPrincipal>()
+                .HasIndex(p => new { p.OrganizationId, p.ExternalReferenceId })
+                .HasDatabaseName("IX_DataPrincipals_Org_ExternalRef");
+
+            modelBuilder.Entity<DataPrincipal>()
+                .HasIndex(p => new { p.OrganizationId, p.Email })
+                .HasDatabaseName("IX_DataPrincipals_Org_Email");
+
+            modelBuilder.Entity<ProviderCredential>()
+                .HasIndex(c => c.KeyId)
+                .IsUnique();
+
+            modelBuilder.Entity<ProviderCredential>()
+                .HasIndex(c => c.OrganizationId);
+
+            modelBuilder.Entity<IngestionJobRecord>()
+                .HasIndex(r => new { r.OrganizationId, r.CreatedAtUtc });
         }
 
         public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
@@ -508,7 +534,7 @@ namespace PrivacyGuard.Data
             if (entityName == nameof(MappingVersion) && propertyName == nameof(MappingVersion.SnapshotJson))
                 return "(mapping snapshot: see SnapshotHash)";
 
-            if ((entityName is nameof(User) or nameof(DataPrincipal) or nameof(PrincipalIdentifier) or nameof(PrincipalIdentityMap) or nameof(DataSourceConfig)) &&
+            if ((entityName is nameof(User) or nameof(DataPrincipal) or nameof(PrincipalIdentifier) or nameof(PrincipalIdentityMap) or nameof(DataSourceConfig) or nameof(ProviderCredential)) &&
                 SensitiveAuditProperties.Contains(propertyName))
             {
                 return "***REDACTED***";
@@ -620,6 +646,8 @@ namespace PrivacyGuard.Data
                         LegalHoldRecord holdEntity => holdEntity.OrganizationId,
                         ComplianceJob jobEntity => jobEntity.OrganizationId,
                         ComplianceJobStep stepEntity => stepEntity.OrganizationId,
+                        ProviderCredential credentialEntity => credentialEntity.OrganizationId,
+                        IngestionJobRecord jobRecordEntity => jobRecordEntity.OrganizationId,
                         _ => null
                     };
                 }

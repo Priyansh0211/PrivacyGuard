@@ -17,6 +17,7 @@ namespace PrivacyGuard.Helpers
             dp.Email = $"anon_{dp.DataPrincipalId:N}@deleted.local";
             dp.Mobile = null;
             dp.ConsumerNo = null;
+            dp.ExternalReferenceId = null; // the link to the customer's system is personal data too
             dp.DateOfBirth = null;
             dp.PasswordHash = null;
             dp.ReferenceId = $"ANON-{shortToken}";
