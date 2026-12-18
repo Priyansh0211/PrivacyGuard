@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using PrivacyGuard.Connectors;
+using PrivacyGuard.Ingestion;
 using PrivacyGuard.Data;
 using PrivacyGuard.Interfaces.Connectors;
 using PrivacyGuard.Interfaces.Repositories;
@@ -248,6 +249,20 @@ builder.Services.AddScoped<IDsarExportService, DsarExportService>();
 builder.Services.AddScoped<IRetentionSweepService, RetentionSweepService>();
 builder.Services.AddScoped<IErasureCertificateService, ErasureCertificateService>();
 builder.Services.AddHostedService<DsarExportCleanupBackgroundService>();
+
+// ---- High-volume ingestion (1 crore principals): RAM channel -> staging DB -> set-based upsert ----
+builder.Services.Configure<IngestionOptions>(builder.Configuration.GetSection(IngestionOptions.SectionName));
+builder.Services.AddSingleton<IngestionRuntime>();
+builder.Services.AddSingleton<IChunkIngestionPipeline, ChunkIngestionPipeline>();
+builder.Services.AddSingleton<IIngestionAuditRecorder, IngestionAuditRecorder>();
+builder.Services.AddSingleton<IIngestionJobStore, IngestionJobStore>();
+builder.Services.AddScoped<IProviderCredentialStore, ProviderCredentialStore>();
+builder.Services.AddSingleton<DirectDbIngestionService>();
+builder.Services.AddSingleton<IDirectDbIngestionService>(sp => sp.GetRequiredService<DirectDbIngestionService>());
+builder.Services.AddHostedService<IngestionBootstrapService>();
+builder.Services.AddHostedService<StagingWriterService>();
+builder.Services.AddHostedService<StagingReaderService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<DirectDbIngestionService>());
 
 // 5. Configure CORS
 var allowedOrigins = builder.Configuration

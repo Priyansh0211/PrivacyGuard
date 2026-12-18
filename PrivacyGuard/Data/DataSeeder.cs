@@ -336,6 +336,8 @@ namespace PrivacyGuard.Data
                 new() { ModuleName = "Multi-DB Connector", ActionName = "View Compliance Jobs",    SystemName = "ComplianceJob.View" },
                 new() { ModuleName = "Multi-DB Connector", ActionName = "Run Compliance Jobs",     SystemName = "ComplianceJob.Run" },
                 new() { ModuleName = "Multi-DB Connector", ActionName = "Approve Compliance Jobs", SystemName = "ComplianceJob.Approve" },
+                new() { ModuleName = "Data Ingestion",     ActionName = "View Ingestion Jobs",     SystemName = "Ingestion.View" },
+                new() { ModuleName = "Data Ingestion",     ActionName = "Manage Ingestion",        SystemName = "Ingestion.Manage" },
             };
 
             var wantedNames = wanted.Select(w => w.SystemName).ToList();
