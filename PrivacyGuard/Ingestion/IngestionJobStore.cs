@@ -32,7 +32,7 @@ namespace PrivacyGuard.Ingestion
     {
         private const string JobColumns =
             "JobId, OrganizationId, OrgUnitId, SourceSystem, Channel, DataSourceId, SourceDetail, TotalReceived, TotalInserted, " +
-            "TotalUpdated, TotalFailed, AllChunksReceived, Checkpoint, Status, CreatedAtUtc, CompletedAtUtc, ErrorMessage";
+            "TotalUpdated, TotalFailed, AllChunksReceived, [Checkpoint], Status, CreatedAtUtc, CompletedAtUtc, ErrorMessage";
 
         private static readonly string InsertedJobColumns =
             string.Join(", ", JobColumns.Split(',').Select(c => "inserted." + c.Trim()));

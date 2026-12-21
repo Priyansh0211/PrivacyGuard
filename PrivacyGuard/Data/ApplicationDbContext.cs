@@ -110,6 +110,70 @@ namespace PrivacyGuard.Data
             }
         }
 
+        private static readonly HashSet<string> ImportAuditActions = new(StringComparer.Ordinal)
+        {
+            "Started", "Staged", "Executing", "Completed", "CompletedWithErrors", "Failed"
+        };
+
+        public async Task RecordImportEventAsync(
+            Guid? userId,
+            Guid organizationId,
+            string action,
+            Guid importId,
+            object details,
+            string outcome,
+            CancellationToken cancellationToken = default)
+        {
+            if (!ImportAuditActions.Contains(action))
+                throw new ArgumentException("Unsupported import audit action.", nameof(action));
+            if (outcome is not ("Success" or "Partial" or "Failure"))
+                throw new ArgumentException("Import audit outcome must be Success, Partial, or Failure.", nameof(outcome));
+
+            var transaction = Database.CurrentTransaction;
+            var ownsTransaction = transaction == null;
+
+            if (ownsTransaction)
+                transaction = await Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+
+            try
+            {
+                var user = _httpContextAccessor.HttpContext?.User;
+                var log = new AuditLog
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = userId,
+                    OrganizationId = organizationId,
+                    ActorEmail = user?.FindFirst(ClaimTypes.Email)?.Value ?? "System",
+                    ActorRole = user?.FindFirst(ClaimTypes.Role)?.Value ?? "System",
+                    IpAddress = _httpContextAccessor.HttpContext?.Connection?.RemoteIpAddress?.ToString() ?? "System",
+                    TableName = "DataImports",
+                    ActionType = $"data_import.{action.ToLowerInvariant()}",
+                    PrimaryKey = JsonSerializer.Serialize(new { ImportId = importId }),
+                    NewValues = JsonSerializer.Serialize(details),
+                    Outcome = outcome,
+                    Timestamp = DateTime.UtcNow
+                };
+
+                ApplyHashChaining(log, new Dictionary<Guid, AuditLog>());
+                AuditLogs.Add(log);
+                await base.SaveChangesAsync(cancellationToken);
+
+                if (ownsTransaction)
+                    await transaction!.CommitAsync(cancellationToken);
+            }
+            catch
+            {
+                if (ownsTransaction)
+                    await transaction!.RollbackAsync(cancellationToken);
+                throw;
+            }
+            finally
+            {
+                if (ownsTransaction)
+                    await transaction!.DisposeAsync();
+            }
+        }
+
         // Personal data ya legal evidence ki file kisne, kab download ki: hash chain mein ek entry.
         private static readonly HashSet<string> ComplianceAuditActions = new(StringComparer.Ordinal)
         {
@@ -566,6 +630,9 @@ namespace PrivacyGuard.Data
             foreach (var entry in ChangeTracker.Entries())
             {
                 if (entry.Entity is AuditLog || entry.State == EntityState.Detached || entry.State == EntityState.Unchanged)
+                    continue;
+
+                if (entry.Entity is IngestionJobRecord or BulkImportRow)
                     continue;
 
                 if (entry.Entity is User &&

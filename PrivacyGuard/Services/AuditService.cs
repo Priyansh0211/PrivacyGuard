@@ -27,13 +27,20 @@ namespace PrivacyGuard.Services
                 Actor = $"{l.ActorEmail}\n{l.ActorRole}", // UI ke hisaab se 2 lines
                 IpAddress = l.IpAddress,
                 Outcome = l.Outcome,
-                EntryHash = l.EntryHash // 🚨 Screenshot ke hisaab se sabse important[cite: 2]
+                EntryHash = l.EntryHash,
+                Details = l.TableName == "DataImports" ? l.NewValues : null
             }).ToList();
         }
 
         public Task RecordAuthenticationEventAsync(Guid userId, Guid organizationId, string actorEmail, string actorRole, string? ipAddress, string action)
         {
             return _auditRepository.RecordAuthenticationEventAsync(userId, organizationId, actorEmail, actorRole, ipAddress, action);
+        }
+
+        public Task RecordImportEventAsync(Guid? userId, Guid organizationId, string action, Guid importId, object details,
+            string outcome, CancellationToken cancellationToken = default)
+        {
+            return _auditRepository.RecordImportEventAsync(userId, organizationId, action, importId, details, outcome, cancellationToken);
         }
 
         public Task RecordComplianceEventAsync(Guid? userId, Guid organizationId, string actorEmail, string actorRole, string? ipAddress,
