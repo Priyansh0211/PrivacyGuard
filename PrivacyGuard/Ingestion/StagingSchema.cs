@@ -23,7 +23,7 @@ CREATE TABLE dbo.IngestionJobs (
     TotalUpdated      BIGINT NOT NULL DEFAULT 0,
     TotalFailed       BIGINT NOT NULL DEFAULT 0,
     AllChunksReceived BIT NOT NULL DEFAULT 0,
-    Checkpoint        NVARCHAR(400) NULL,
+    [Checkpoint]        NVARCHAR(400) NULL,
     Status            NVARCHAR(30) NOT NULL DEFAULT 'Running',
     ErrorMessage      NVARCHAR(500) NULL,
     CreatedAtUtc      DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),

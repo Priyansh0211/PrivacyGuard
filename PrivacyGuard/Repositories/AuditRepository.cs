@@ -27,6 +27,12 @@ namespace PrivacyGuard.Repositories
             return _context.RecordAuthenticationEventAsync(userId, organizationId, actorEmail, actorRole, ipAddress, action);
         }
 
+        public Task RecordImportEventAsync(Guid? userId, Guid organizationId, string action, Guid importId, object details,
+            string outcome, CancellationToken cancellationToken = default)
+        {
+            return _context.RecordImportEventAsync(userId, organizationId, action, importId, details, outcome, cancellationToken);
+        }
+
         public Task RecordComplianceEventAsync(Guid? userId, Guid organizationId, string actorEmail, string actorRole, string? ipAddress,
             string action, Guid complianceJobId, object details, CancellationToken cancellationToken = default)
         {

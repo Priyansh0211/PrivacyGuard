@@ -18,14 +18,45 @@ namespace PrivacyGuard.Services
     public class BulkImportService : IBulkImportService
     {
         private readonly IBulkImportRepository _repository;
+        private readonly IAuditService _auditService;
 
-        public BulkImportService(IBulkImportRepository repository)
+        public BulkImportService(IBulkImportRepository repository, IAuditService auditService)
         {
             _repository = repository;
+            _auditService = auditService;
         }
 
         // METHOD 1: CSV ko parse karke Staging tables mein daalna (POST)
         public async Task<(bool IsSuccess, Guid? BatchId, string ErrorMessage)> StageImportBatchAsync(BulkImportRequestDto request, Guid organizationId, Guid userId)
+        {
+            var batchId = Guid.NewGuid();
+            try
+            {
+                var result = await StageImportBatchCoreAsync(request, organizationId, userId, batchId);
+                if (!result.IsSuccess)
+                {
+                    await _auditService.RecordImportEventAsync(userId, organizationId, "Failed", batchId, new
+                    {
+                        operation = "BulkCsvStage",
+                        reason = "InvalidInput"
+                    }, "Failure");
+                }
+
+                return result;
+            }
+            catch
+            {
+                await _auditService.RecordImportEventAsync(userId, organizationId, "Failed", batchId, new
+                {
+                    operation = "BulkCsvStage",
+                    reason = "ProcessingError"
+                }, "Failure");
+                throw;
+            }
+        }
+
+        private async Task<(bool IsSuccess, Guid? BatchId, string ErrorMessage)> StageImportBatchCoreAsync(
+            BulkImportRequestDto request, Guid organizationId, Guid userId, Guid batchId)
         {
             // Check if actual file is uploaded
             bool hasFile = request.CsvFile != null && request.CsvFile.Length > 0;
@@ -36,7 +67,6 @@ namespace PrivacyGuard.Services
                 return (false, null, "Please provide either a valid CSV file or raw CSV text.");
             }
 
-            var batchId = Guid.NewGuid();
             var batch = new BulkImportBatch
             {
                 BatchId = batchId,
@@ -123,6 +153,15 @@ namespace PrivacyGuard.Services
             await _repository.AddBatchAsync(batch);
             await _repository.SaveChangesAsync();
 
+            await _auditService.RecordImportEventAsync(userId, organizationId, "Staged", batchId, new
+            {
+                operation = "BulkCsvStage",
+                batch.ImportType,
+                batch.TotalRows,
+                validRows = batch.ProcessedRows,
+                invalidRows = batch.FailedRows
+            }, batch.FailedRows > 0 ? "Partial" : "Success");
+
             return (true, batchId, string.Empty);
         }
 
@@ -164,14 +203,55 @@ namespace PrivacyGuard.Services
 
         public async Task<(bool IsSuccess, string Message)> ExecuteImportBatchAsync(Guid batchId, Guid organizationId)
         {
+            try
+            {
+                return await ExecuteImportBatchCoreAsync(batchId, organizationId);
+            }
+            catch
+            {
+                await _auditService.RecordImportEventAsync(null, organizationId, "Failed", batchId, new
+                {
+                    operation = "BulkCsvExecute",
+                    reason = "ProcessingError"
+                }, "Failure");
+                throw;
+            }
+        }
+
+        private async Task<(bool IsSuccess, string Message)> ExecuteImportBatchCoreAsync(Guid batchId, Guid organizationId)
+        {
             var batch = await _repository.GetBatchByIdAsync(batchId, organizationId);
 
-            if (batch == null) return (false, "Batch not found.");
-            if (batch.Status != "Staged") return (false, $"Batch is already {batch.Status}. Idempotency enforced.");
+            if (batch == null)
+            {
+                await _auditService.RecordImportEventAsync(null, organizationId, "Failed", batchId, new
+                {
+                    operation = "BulkCsvExecute",
+                    reason = "BatchNotFound"
+                }, "Failure");
+                return (false, "Batch not found.");
+            }
+
+            if (batch.Status != "Staged")
+            {
+                await _auditService.RecordImportEventAsync(batch.UploadedByUserId, organizationId, "Failed", batchId, new
+                {
+                    operation = "BulkCsvExecute",
+                    reason = "BatchNotStaged",
+                    batch.Status
+                }, "Failure");
+                return (false, $"Batch is already {batch.Status}. Idempotency enforced.");
+            }
 
             // Batch ko 'Executing' mark kar rahe hain
             batch.Status = "Executing";
             await _repository.SaveChangesAsync();
+            await _auditService.RecordImportEventAsync(batch.UploadedByUserId, organizationId, "Executing", batchId, new
+            {
+                operation = "BulkCsvExecute",
+                batch.ImportType,
+                batch.TotalRows
+            }, "Success");
 
             var validRows = await _repository.GetValidRowsForExecutionAsync(batchId);
 
@@ -180,6 +260,13 @@ namespace PrivacyGuard.Services
                 batch.Status = "CompletedWithErrors";
                 batch.CompletedAt = DateTime.UtcNow;
                 await _repository.SaveChangesAsync();
+                await _auditService.RecordImportEventAsync(batch.UploadedByUserId, organizationId, "CompletedWithErrors", batchId, new
+                {
+                    operation = "BulkCsvExecute",
+                    batch.TotalRows,
+                    insertedRows = 0,
+                    failedRows = batch.FailedRows
+                }, "Partial");
                 return (false, "No valid rows found to execute.");
             }
 
@@ -254,6 +341,15 @@ namespace PrivacyGuard.Services
             batch.CompletedAt = DateTime.UtcNow;
 
             await _repository.UpdateBatchAndRowsAsync(batch, validRows);
+
+            var action = batch.FailedRows > 0 ? "CompletedWithErrors" : "Completed";
+            await _auditService.RecordImportEventAsync(batch.UploadedByUserId, organizationId, action, batchId, new
+            {
+                operation = "BulkCsvExecute",
+                batch.TotalRows,
+                insertedRows = consumersToInsert.Count,
+                failedRows = batch.FailedRows
+            }, batch.FailedRows > 0 ? "Partial" : "Success");
 
             return (true, $"Executed successfully. {consumersToInsert.Count} consumers created.");
         }
