@@ -56,7 +56,7 @@ namespace PrivacyGuard.Helpers
                 new ColumnSignal("Address", SignalStrength.Strong, false, PersonalDataField.Address, 82)),
 
             // ---- Identity ----
-            (Token(@"dob|birth_?(date|dt|day)|date_?of_?birth|birthday"), new ColumnSignal("Date of birth", SignalStrength.Strong, false, PersonalDataField.DateOfBirth, 92)),
+            (Token(@"dob|birth(_?(date|dt|day|year))?|date_?of_?birth|birthday"), new ColumnSignal("Date of birth", SignalStrength.Strong, false, PersonalDataField.DateOfBirth, 92)),
             (Token(@"(father|mother|guardian|spouse|husband|wife|parent)s?_?name"), new ColumnSignal("Guardian name", SignalStrength.Strong, false, PersonalDataField.GuardianName, 90)),
             (Token(@"first_?name|last_?name|middle_?name|full_?name|surname|given_?name|(student|patient|member|employee|emp|holder|candidate|applicant|resident|customer|user|person|staff|beneficiary)_?name"),
                 new ColumnSignal("Person name", SignalStrength.Strong, false, PersonalDataField.PersonName, 90)),

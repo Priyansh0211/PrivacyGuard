@@ -120,7 +120,7 @@ namespace PrivacyGuard.Ingestion
             }
 
             await using (var job = new SqlCommand(
-                "UPDATE dbo.IngestionJobs SET TotalReceived = TotalReceived + @n, Checkpoint = COALESCE(@cp, Checkpoint) " +
+                "UPDATE dbo.IngestionJobs SET TotalReceived = TotalReceived + @n, [Checkpoint] = COALESCE(@cp, [Checkpoint]) " +
                 "WHERE JobId = @j AND Status = 'Running';", conn, tx))
             {
                 job.Parameters.AddWithValue("@n", (long)chunk.Rows.Count);
