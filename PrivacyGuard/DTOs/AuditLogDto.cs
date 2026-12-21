@@ -10,5 +10,6 @@
         public string? IpAddress { get; set; }
         public string Outcome { get; set; } = string.Empty;
         public string EntryHash { get; set; } = string.Empty;
+        public string? Details { get; set; }
     }
 }

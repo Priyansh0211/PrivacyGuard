@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PrivacyGuard.Data;
+using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
 
 namespace PrivacyGuard.Ingestion
@@ -27,6 +28,7 @@ namespace PrivacyGuard.Ingestion
         {
             using var scope = _scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var audit = scope.ServiceProvider.GetRequiredService<IAuditService>();
 
             db.IngestionJobRecords.Add(new IngestionJobRecord
             {
@@ -39,12 +41,19 @@ namespace PrivacyGuard.Ingestion
                 CreatedAtUtc = job.CreatedAtUtc
             });
             await db.SaveChangesAsync(cancellationToken);
+            await audit.RecordImportEventAsync(null, job.OrganizationId, "Started", job.JobId, new
+            {
+                job.SourceSystem,
+                job.Channel,
+                job.DataSourceId
+            }, "Success", cancellationToken);
         }
 
         public async Task RecordFinishedAsync(IngestionJobInfo job, CancellationToken cancellationToken)
         {
             using var scope = _scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var audit = scope.ServiceProvider.GetRequiredService<IAuditService>();
 
             var record = await db.IngestionJobRecords.FirstOrDefaultAsync(r => r.JobId == job.JobId, cancellationToken);
             if (record == null)
@@ -69,6 +78,29 @@ namespace PrivacyGuard.Ingestion
             record.ErrorMessage = job.ErrorMessage == null ? null : Truncate(job.ErrorMessage, 500);
             record.CompletedAtUtc = job.CompletedAtUtc ?? DateTime.UtcNow;
             await db.SaveChangesAsync(cancellationToken);
+
+            var action = job.Status switch
+            {
+                IngestionJobStatus.Completed => "Completed",
+                IngestionJobStatus.CompletedWithErrors => "CompletedWithErrors",
+                IngestionJobStatus.Failed => "Failed",
+                _ => "CompletedWithErrors"
+            };
+            var outcome = action switch
+            {
+                "Completed" => "Success",
+                "Failed" => "Failure",
+                _ => "Partial"
+            };
+            await audit.RecordImportEventAsync(null, job.OrganizationId, action, job.JobId, new
+            {
+                job.SourceSystem,
+                job.Channel,
+                job.TotalReceived,
+                job.TotalInserted,
+                job.TotalUpdated,
+                job.TotalFailed
+            }, outcome, cancellationToken);
         }
 
         private static string Truncate(string value, int max) => value.Length <= max ? value : value.Substring(0, max);

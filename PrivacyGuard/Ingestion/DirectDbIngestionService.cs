@@ -267,7 +267,7 @@ namespace PrivacyGuard.Ingestion
             }
             catch (DbException ex)
             {
-                throw new InvalidOperationException(resolved.Connector.DescribeFailure(ex));
+                throw new InvalidOperationException(resolved.Connector.DescribeFailure(ex) + " [" + ex.Message + "]", ex);
             }
 
             await _jobs.MarkAllChunksReceivedAsync(job.JobId, ct);
