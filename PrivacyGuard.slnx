@@ -1,4 +1,3 @@
 <Solution>
   <Project Path="PrivacyGuard/PrivacyGuard.csproj" />
-  <Project Path="PrivacyGuard.OnPremAgent/PrivacyGuard.OnPremAgent.csproj" />
 </Solution>

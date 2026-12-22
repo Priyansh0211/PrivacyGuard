@@ -143,6 +143,16 @@ namespace PrivacyGuard.Repositories
                     cancellationToken);
             return rows > 0;
         }
+        public Task UndoAttemptCountAsync(Guid jobId, CancellationToken cancellationToken = default) =>
+            _context.ComplianceJobs
+                .Where(j => j.Id == jobId && j.RetryCount > 0)
+                .ExecuteUpdateAsync(s => s.SetProperty(j => j.RetryCount, j => j.RetryCount - 1), cancellationToken);
+
+        public Task WakeAsync(Guid jobId, Guid organizationId, CancellationToken cancellationToken = default) =>
+            _context.ComplianceJobs
+                .Where(j => j.Id == jobId && j.OrganizationId == organizationId && j.Status == ComplianceJobStatus.Queued)
+                .ExecuteUpdateAsync(s => s.SetProperty(j => j.NextAttemptAtUtc, DateTime.UtcNow), cancellationToken);
+
         public async Task<ComplianceJob> CreateAsync(ComplianceJob entity,CancellationToken cancellationToken = default)
         {
             _context.ComplianceJobs.Add(entity);

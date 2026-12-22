@@ -89,6 +89,8 @@ namespace PrivacyGuard.Services
 
             if (ds.DbType == DataSourceDbType.Internal || !_connectors.Supports(ds.DbType))
                 throw new InvalidOperationException($"Sync is not available for '{ds.DbType}' sources.");
+            if (ds.ConnectionMode == ConnectorModes.ApiBridge)
+                throw new InvalidOperationException("Schema sync needs a database login. An API Bridge source has none.");
             if (ds.ConnectionMode != ConnectorModes.DirectTls)
                 throw new InvalidOperationException($"Connection mode '{ds.ConnectionMode}' is not available yet.");
 

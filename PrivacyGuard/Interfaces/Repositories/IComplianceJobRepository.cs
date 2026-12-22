@@ -43,6 +43,12 @@ namespace PrivacyGuard.Interfaces.Repositories
             DateTime? completedAtUtc,
             CancellationToken cancellationToken = default);
 
+        /// <summary>A poll that only waited for an API Bridge source does not use up a retry attempt.</summary>
+        Task UndoAttemptCountAsync(Guid jobId, CancellationToken cancellationToken = default);
+
+        /// <summary>Lets the worker pick a queued job up now (an API Bridge result arrived).</summary>
+        Task WakeAsync(Guid jobId, Guid organizationId, CancellationToken cancellationToken = default);
+
         Task<ComplianceJob> CreateAsync(
             ComplianceJob entity,
             CancellationToken cancellationToken = default);

@@ -20,8 +20,9 @@ namespace PrivacyGuard.Data
             nameof(DataPrincipal.Email),
             nameof(DataPrincipal.Mobile),
             nameof(DataPrincipal.ConsumerNo),
-            nameof(DataPrincipal.ExternalReferenceId),
             nameof(ProviderCredential.EncryptedSecret),
+            nameof(DataSourceConfig.EncryptedApiBridgeSecret),
+            nameof(ApiBridgeRequest.EncryptedResultData),
             nameof(DataPrincipal.DateOfBirth),
             nameof(DataPrincipal.PasswordHash),
             nameof(PrincipalIdentifier.Value),
@@ -301,6 +302,7 @@ namespace PrivacyGuard.Data
         public DbSet<Notification> Notifications { get; set; }
         public DbSet<SchemaDriftFinding> SchemaDriftFindings { get; set; }
         public DbSet<PrincipalIdentityMap> PrincipalIdentityMaps { get; set; }
+        public DbSet<ApiBridgeRequest> ApiBridgeRequests { get; set; }
         public DbSet<LegalHoldRecord> LegalHoldRecords { get; set; }
         public DbSet<ComplianceJob> ComplianceJobs { get; set; }
         public DbSet<ComplianceJobStep> ComplianceJobSteps { get; set; }
@@ -519,11 +521,12 @@ namespace PrivacyGuard.Data
                 .HasIndex(s => new { s.ComplianceJobId, s.DataSourceId })
                 .IsUnique();
 
-            // Ingestion: the merge looks people up by (organisation, external id) or (organisation, e-mail).
-            // Not unique on purpose: older data may already contain repeats and a unique index would fail the migration.
+            // Ingestion: a source key is found through PrincipalIdentityMaps (per data source); a person from another
+            // source is found by (organisation, e-mail) or (organisation, mobile).
+            // Not unique on purpose: two people may share an e-mail or a phone (siblings, a parent's number).
             modelBuilder.Entity<DataPrincipal>()
-                .HasIndex(p => new { p.OrganizationId, p.ExternalReferenceId })
-                .HasDatabaseName("IX_DataPrincipals_Org_ExternalRef");
+                .HasIndex(p => new { p.OrganizationId, p.Mobile })
+                .HasDatabaseName("IX_DataPrincipals_Org_Mobile");
 
             modelBuilder.Entity<DataPrincipal>()
                 .HasIndex(p => new { p.OrganizationId, p.Email })
@@ -536,8 +539,18 @@ namespace PrivacyGuard.Data
             modelBuilder.Entity<ProviderCredential>()
                 .HasIndex(c => c.OrganizationId);
 
+            // Data sources are only switched off, never deleted: Restrict keeps a key from losing its source.
+            modelBuilder.Entity<ProviderCredential>()
+                .HasOne(c => c.DataSource)
+                .WithMany()
+                .HasForeignKey(c => c.DataSourceId)
+                .OnDelete(DeleteBehavior.Restrict);
+
             modelBuilder.Entity<IngestionJobRecord>()
                 .HasIndex(r => new { r.OrganizationId, r.CreatedAtUtc });
+
+            modelBuilder.Entity<ApiBridgeRequest>()
+                .HasIndex(r => new { r.ComplianceJobStepId, r.SentAtUtc });
         }
 
         public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)

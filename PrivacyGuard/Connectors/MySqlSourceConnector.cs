@@ -11,6 +11,27 @@ namespace PrivacyGuard.Connectors
         public DataSourceDbType DbType => DataSourceDbType.MySql;
 
         public int DefaultPort => 3306;
+        public string ServerDefaultDatabase => "information_schema";
+
+        private static readonly HashSet<string> SystemDatabases =
+            new(StringComparer.OrdinalIgnoreCase) { "information_schema", "mysql", "performance_schema", "sys" };
+
+        public async Task<List<string>> ListDatabasesAsync(string connectionString, CancellationToken cancellationToken)
+        {
+            // SHOW DATABASES only lists the databases this user has some privilege on.
+            await using var conn = new MySqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+            await using var cmd = new MySqlCommand("SHOW DATABASES;", conn) { CommandTimeout = 30 };
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            var names = new List<string>();
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var name = reader.GetString(0);
+                if (!SystemDatabases.Contains(name)) names.Add(name);
+            }
+            return names.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
 
         public string BuildConnectionString(ConnectionDetails d)
         {

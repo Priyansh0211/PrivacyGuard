@@ -1,11 +1,11 @@
-﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
+using PrivacyGuard.Helpers;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using PrivacyGuard.Connectors;
-using PrivacyGuard.Ingestion;
 using PrivacyGuard.Data;
 using PrivacyGuard.Interfaces.Connectors;
 using PrivacyGuard.Interfaces.Repositories;
@@ -23,6 +23,8 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddMemoryCache();
 
 // 1. Register Controllers
+builder.Services.AddKavachRateLimits(builder.Configuration);
+
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
     {
@@ -253,10 +255,23 @@ builder.Services.AddHostedService<DsarExportCleanupBackgroundService>();
 // ---- High-volume ingestion (1 crore principals): RAM channel -> staging DB -> set-based upsert ----
 builder.Services.Configure<IngestionOptions>(builder.Configuration.GetSection(IngestionOptions.SectionName));
 builder.Services.AddSingleton<IngestionRuntime>();
+builder.Services.AddSingleton<IIngestionJobRepository, IngestionJobRepository>();
+builder.Services.AddSingleton<IIngestionStagingRepository, IngestionStagingRepository>();
+builder.Services.AddSingleton<IIngestionMergeRepository, IngestionMergeRepository>();
+builder.Services.AddSingleton<IIngestionSchemaRepository, IngestionSchemaRepository>();
+builder.Services.AddScoped<IIngestionJobRecordRepository, IngestionJobRecordRepository>();
+builder.Services.AddScoped<IProviderCredentialRepository, ProviderCredentialRepository>();
 builder.Services.AddSingleton<IChunkIngestionPipeline, ChunkIngestionPipeline>();
-builder.Services.AddSingleton<IIngestionAuditRecorder, IngestionAuditRecorder>();
-builder.Services.AddSingleton<IIngestionJobStore, IngestionJobStore>();
-builder.Services.AddScoped<IProviderCredentialStore, ProviderCredentialStore>();
+builder.Services.AddSingleton<IIngestionAuditService, IngestionAuditService>();
+builder.Services.AddSingleton<IIngestionJobService, IngestionJobService>();
+builder.Services.AddScoped<IProviderCredentialService, ProviderCredentialService>();
+builder.Services.AddScoped<IIngestionWebhookService, IngestionWebhookService>();
+builder.Services.AddScoped<IApiBridgeRequestRepository, ApiBridgeRequestRepository>();
+builder.Services.AddScoped<IApiBridgeClient, ApiBridgeClient>();
+builder.Services.AddScoped<IApiBridgeService, ApiBridgeService>();
+// API Bridge calls go to the customer's system: no redirects (a redirect could point into Kavach's own network).
+builder.Services.AddHttpClient(ApiBridgeClient.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(30))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<DirectDbIngestionService>();
 builder.Services.AddSingleton<IDirectDbIngestionService>(sp => sp.GetRequiredService<DirectDbIngestionService>());
 builder.Services.AddHostedService<IngestionBootstrapService>();
@@ -321,6 +336,7 @@ app.UseSwaggerUI();
 app.UseHttpsRedirection();
 app.UseRouting();
 app.UseCors("KavachCors");
+app.UseRateLimiter();
 
 app.UseAuthentication();
 app.UseAuthorization();
@@ -338,7 +354,7 @@ using (var scope = app.Services.CreateScope())
         PrivacyGuard.Data.DataSeeder.Initialize(context);
         PrivacyGuard.Data.DataSeeder.HashLegacyPasswords(context);
         DataSeeder.EnsureConnectorPermissions(context);
-        //DataSeeder.EnsureDpoApprovalRights(context);
+        DataSeeder.RemoveUnusedDeputyDpoRoles(context);
         DataSeeder.EnsureConsentPublicPermissions(context);
 
     }

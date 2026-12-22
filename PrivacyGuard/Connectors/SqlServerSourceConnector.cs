@@ -11,6 +11,23 @@ namespace PrivacyGuard.Connectors
         public DataSourceDbType DbType => DataSourceDbType.SqlServer;
 
         public int DefaultPort => 1433;
+        public string ServerDefaultDatabase => "master";
+
+        public async Task<List<string>> ListDatabasesAsync(string connectionString, CancellationToken cancellationToken)
+        {
+            // database_id 1-4 = master, tempdb, model, msdb. HAS_DBACCESS = this login can open it.
+            const string sql = @"SELECT name FROM sys.databases
+WHERE database_id > 4 AND state_desc = 'ONLINE' AND HAS_DBACCESS(name) = 1
+ORDER BY name;";
+            await using var conn = new SqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+            await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 30 };
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            var names = new List<string>();
+            while (await reader.ReadAsync(cancellationToken)) names.Add(reader.GetString(0));
+            return names;
+        }
+
 
         public string BuildConnectionString(ConnectionDetails d)
         {
