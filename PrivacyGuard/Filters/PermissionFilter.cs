@@ -1,6 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
-using PrivacyGuard.Helpers;
 using PrivacyGuard.Interfaces.Services;
 using System;
 using System.Linq;
@@ -21,15 +20,6 @@ namespace PrivacyGuard.Filters
 
         public async Task OnAuthorizationAsync(AuthorizationFilterContext context)
         {
-            // Approval wali permissions (Mapping.Approve, ComplianceJob.Approve) sirf DPO / DeputyDPO ke liye hain.
-            // Kisi aur role ke token mein galti se aa bhi jaayein, tab bhi 403.
-            if (RoleGuard.IsDpoOnlyPermission(_permission)
-                && !RoleGuard.IsApproverRole(context.HttpContext.User.FindFirst(ClaimTypes.Role)?.Value))
-            {
-                context.Result = new ForbidResult(); // 403 Forbidden
-                return;
-            }
-
             // Permissions are already issued in the JWT at login time. This is
             // important for DataPrincipals because NameIdentifier is their
             // DataPrincipalId, not a Users.UserId.

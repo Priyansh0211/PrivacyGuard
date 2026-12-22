@@ -1,6 +1,7 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using PrivacyGuard.Helpers;
 using Org.BouncyCastle.Bcpg;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Interfaces.Services;
@@ -27,7 +28,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("register-tenant")]
-        [EnableRateLimiting("AuthBruteForcePolicy")]
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         public async Task<IActionResult> Register([FromBody] RegisterTenantDto request)
         {
             var result = await _tenantService.InitiateTenantRegistrationOtpAsync(request);
@@ -45,7 +46,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("verify-registration-otp")]
-        [EnableRateLimiting("AuthBruteForcePolicy")]
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         public async Task<IActionResult> VerifyRegistrationOtp([FromBody] VerifyOtpDto request)
         {
             var result = await _tenantService.VerifyTenantRegistrationOtpAsync(request);
@@ -63,7 +64,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("login")]
-        [EnableRateLimiting("AuthBruteForcePolicy")]
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         public async Task<IActionResult> Login([FromBody] LoginDto request)
         {
             var result = await _tenantService.LoginAsync(request, GetClientIpAddress());
@@ -225,7 +226,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("forgot-password")]
-        [EnableRateLimiting("AuthBruteForcePolicy")]
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordDto request)
         {
             var result = await _tenantService.SendForgotPasswordOtpAsync(request);
@@ -236,7 +237,7 @@ namespace PrivacyGuard.Controllers
         }
 
         [HttpPost("reset-password")]
-        [EnableRateLimiting("AuthBruteForcePolicy")]
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordDto request)
         {
             var result = await _tenantService.ResetPasswordAsync(request, GetClientIpAddress());

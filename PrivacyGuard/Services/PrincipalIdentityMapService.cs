@@ -8,7 +8,8 @@ namespace PrivacyGuard.Services
 {
     public class PrincipalIdentityMapService : IPrincipalIdentityMapService
     {
-        private const string ProtectorPurpose = "Kavach.PrincipalIdentityMap.ExternalKey.v1";
+        /// <summary>Also used by ingestion, which links keys in bulk: both must encrypt the same way.</summary>
+        public const string ProtectorPurpose = "Kavach.PrincipalIdentityMap.ExternalKey.v1";
 
         private readonly IPrincipalIdentityMapRepository _repository;
         private readonly IDataPrincipalRepository _principals;

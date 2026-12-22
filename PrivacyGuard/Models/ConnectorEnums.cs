@@ -9,9 +9,11 @@
     }
 
     /// <summary>
-    /// How Kavach reaches a source. Stored as a string in DataSourceConfig.ConnectionMode
-    /// so that the agent and API modes can be added later without a schema change.
-    /// Only DirectTls is accepted today; the other two are reserved names.
+    /// How Kavach reaches a source. Stored as a string in DataSourceConfig.ConnectionMode.
+    /// DirectTls: Kavach logs in to the database itself (read login + optional write login).
+    /// ApiBridge: Kavach never touches the database; the customer's system pushes people to the signed webhook
+    ///            (a webhook key belongs to one ApiBridge source). DbType only records which engine they run.
+    /// OnPremAgent: reserved name, not built yet.
     /// </summary>
     public static class ConnectorModes
     {
@@ -19,8 +21,8 @@
         public const string OnPremAgent = "OnPremAgent";
         public const string ApiBridge = "ApiBridge";
 
-        public static readonly string[] Supported = { DirectTls };
-        public static readonly string[] Reserved = { OnPremAgent, ApiBridge };
+        public static readonly string[] Supported = { DirectTls, ApiBridge };
+        public static readonly string[] Reserved = { OnPremAgent };
     }
 
     public enum ErasureActionType
@@ -67,7 +69,9 @@
         Completed = 2,
         PartiallyCompleted = 3,
         Failed = 4,
-        Blocked = 5
+        Blocked = 5,
+        /// <summary>API Bridge: the request was sent and the source system will report the result later.</summary>
+        WaitingForSource = 6
     }
 
     /// <summary>What Kavach's classifier thinks a table holds.</summary>

@@ -31,6 +31,9 @@ namespace PrivacyGuard.Connectors
         {
             if (dataSource.DbType == DataSourceDbType.Internal || !_connectors.Supports(dataSource.DbType))
                 throw new InvalidOperationException($"{featureName} cannot be used with '{dataSource.DbType}' sources.");
+            if (dataSource.ConnectionMode == ConnectorModes.ApiBridge)
+                throw new InvalidOperationException(
+                    "This is an API Bridge source: Kavach does not log in to its database. People arrive through its webhook key.");
             if (dataSource.ConnectionMode != ConnectorModes.DirectTls)
                 throw new InvalidOperationException($"Connection mode '{dataSource.ConnectionMode}' is not available yet.");
 

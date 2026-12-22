@@ -11,6 +11,22 @@ namespace PrivacyGuard.Connectors
         public DataSourceDbType DbType => DataSourceDbType.PostgreSql;
 
         public int DefaultPort => 5432;
+        public string ServerDefaultDatabase => "postgres";
+
+        public async Task<List<string>> ListDatabasesAsync(string connectionString, CancellationToken cancellationToken)
+        {
+            const string sql = @"SELECT datname FROM pg_database
+WHERE datallowconn AND NOT datistemplate AND has_database_privilege(datname, 'CONNECT')
+ORDER BY datname;";
+            await using var conn = new NpgsqlConnection(connectionString);
+            await conn.OpenAsync(cancellationToken);
+            await using var cmd = new NpgsqlCommand(sql, conn) { CommandTimeout = 30 };
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            var names = new List<string>();
+            while (await reader.ReadAsync(cancellationToken)) names.Add(reader.GetString(0));
+            return names;
+        }
+
 
         public string BuildConnectionString(ConnectionDetails d)
         {
