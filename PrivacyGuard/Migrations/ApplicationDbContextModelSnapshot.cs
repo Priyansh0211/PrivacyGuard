@@ -22,6 +22,53 @@ namespace PrivacyGuard.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("PrivacyGuard.Models.ApiBridgeRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("AffectedRecords")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("AnsweredAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("ComplianceJobId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ComplianceJobStepId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("DataSourceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("EncryptedResultData")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("RequestType")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ResultMessage")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime>("SentAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ComplianceJobStepId", "SentAtUtc");
+
+                    b.ToTable("ApiBridgeRequests");
+                });
+
             modelBuilder.Entity("PrivacyGuard.Models.AuditLog", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1019,9 +1066,13 @@ namespace PrivacyGuard.Migrations
 
                     b.HasKey("DataPrincipalId");
 
-                    b.HasIndex("OrganizationId");
-
                     b.HasIndex("RoleId");
+
+                    b.HasIndex("OrganizationId", "Email")
+                        .HasDatabaseName("IX_DataPrincipals_Org_Email");
+
+                    b.HasIndex("OrganizationId", "Mobile")
+                        .HasDatabaseName("IX_DataPrincipals_Org_Mobile");
 
                     b.ToTable("DataPrincipals");
                 });
@@ -1073,6 +1124,10 @@ namespace PrivacyGuard.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ApiBridgeEndpointUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<string>("ConnectionMode")
                         .IsRequired()
                         .HasMaxLength(40)
@@ -1097,6 +1152,9 @@ namespace PrivacyGuard.Migrations
                     b.Property<string>("DiscoveryUsername")
                         .HasMaxLength(128)
                         .HasColumnType("nvarchar(128)");
+
+                    b.Property<string>("EncryptedApiBridgeSecret")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("EncryptedDiscoveryConnStr")
                         .HasColumnType("nvarchar(max)");
@@ -1376,6 +1434,61 @@ namespace PrivacyGuard.Migrations
                         {
                             t.HasCheckConstraint("CK_GrievanceMessages_ExactlyOneSender", "([SenderId] IS NOT NULL AND [SenderDataPrincipalId] IS NULL) OR ([SenderId] IS NULL AND [SenderDataPrincipalId] IS NOT NULL)");
                         });
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.IngestionJobRecord", b =>
+                {
+                    b.Property<Guid>("JobId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Channel")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ErrorMessage")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<Guid?>("OrgUnitId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("SourceSystem")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<long>("TotalFailed")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("TotalInserted")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("TotalReceived")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("TotalUpdated")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("JobId");
+
+                    b.HasIndex("OrganizationId", "CreatedAtUtc");
+
+                    b.ToTable("IngestionJobRecords");
                 });
 
             modelBuilder.Entity("PrivacyGuard.Models.LegalHoldRecord", b =>
@@ -1926,6 +2039,62 @@ namespace PrivacyGuard.Migrations
                     b.HasIndex("DataPrincipalId");
 
                     b.ToTable("PrivacyRequests");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.ProviderCredential", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("DataSourceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("EncryptedSecret")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("ExpiresAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("KeyId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime?>("LastUsedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<Guid?>("OrgUnitId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DataSourceId");
+
+                    b.HasIndex("KeyId")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId");
+
+                    b.ToTable("ProviderCredentials");
                 });
 
             modelBuilder.Entity("PrivacyGuard.Models.ReportJob", b =>
@@ -2847,6 +3016,17 @@ namespace PrivacyGuard.Migrations
                         .IsRequired();
 
                     b.Navigation("DataPrincipal");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.ProviderCredential", b =>
+                {
+                    b.HasOne("PrivacyGuard.Models.DataSourceConfig", "DataSource")
+                        .WithMany()
+                        .HasForeignKey("DataSourceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("DataSource");
                 });
 
             modelBuilder.Entity("PrivacyGuard.Models.RolePermission", b =>

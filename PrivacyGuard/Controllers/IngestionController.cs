@@ -1,26 +1,15 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using PrivacyGuard.Data;
+using PrivacyGuard.DTOs;
 using PrivacyGuard.Filters;
-using PrivacyGuard.Ingestion;
+using PrivacyGuard.Helpers;
+using PrivacyGuard.Interfaces.Services;
+using PrivacyGuard.Models;
 
 namespace PrivacyGuard.Controllers
 {
-    public sealed class StartDirectDbIngestionDto
-    {
-        public Guid DataSourceId { get; set; }
-        public string? SchemaName { get; set; }
-        public string? TableName { get; set; }
-        public Guid? OrgUnitId { get; set; }
-    }
-
-    public sealed class CreateProviderCredentialDto
-    {
-        public string Name { get; set; } = string.Empty;
-        public Guid? OrgUnitId { get; set; }
-        public int? ExpiresInDays { get; set; }
-    }
-
     /// <summary>Admin side of ingestion: start a Direct DB load, watch jobs, read quarantined rows, manage webhook credentials.</summary>
     [Route("api/ingestion")]
     [ApiController]
@@ -28,15 +17,15 @@ namespace PrivacyGuard.Controllers
     public sealed class IngestionController : ControllerBase
     {
         private readonly IDirectDbIngestionService _directDb;
-        private readonly IIngestionJobStore _jobs;
-        private readonly IProviderCredentialStore _credentials;
+        private readonly IIngestionJobService _jobs;
+        private readonly IProviderCredentialService _credentials;
         private readonly IChunkIngestionPipeline _pipeline;
         private readonly IngestionRuntime _runtime;
 
         public IngestionController(
             IDirectDbIngestionService directDb,
-            IIngestionJobStore jobs,
-            IProviderCredentialStore credentials,
+            IIngestionJobService jobs,
+            IProviderCredentialService credentials,
             IChunkIngestionPipeline pipeline,
             IngestionRuntime runtime)
         {
@@ -52,14 +41,9 @@ namespace PrivacyGuard.Controllers
 
         [HttpGet("status")]
         [HasPermission("Ingestion.View")]
-        public IActionResult Status() => Ok(new
-        {
-            ready = _runtime.Ready,
-            reason = _runtime.NotReadyReason,
-            bufferedChunks = _pipeline.BufferedChunks,
-            chunkSize = _runtime.Options.ChunkSize,
-            channelCapacity = _runtime.Options.ChannelCapacity
-        });
+        public IActionResult Status() => Ok(new IngestionStatusResponse(
+            _runtime.Ready, _runtime.NotReadyReason, _pipeline.BufferedChunks,
+            _runtime.Options.ChunkSize, _runtime.Options.ChannelCapacity));
 
         [HttpPost("direct-db/start")]
         [HasPermission("Ingestion.Manage")]
@@ -118,7 +102,7 @@ namespace PrivacyGuard.Controllers
             var job = await _jobs.GetJobAsync(id, ct);
             if (job == null || job.OrganizationId != orgId) return NotFound(new { Error = "Job not found." });
 
-            return Ok(new { job.JobId, job.TotalFailed, rows = await _jobs.GetFailuresAsync(id, page, pageSize, ct) });
+            return Ok(new IngestionFailuresResponse(job.JobId, job.TotalFailed, await _jobs.GetFailuresAsync(id, page, pageSize, ct)));
         }
 
         // ---------------------------------------------------------------- webhook credentials
@@ -131,18 +115,22 @@ namespace PrivacyGuard.Controllers
             Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId);
 
             DateTime? expires = dto.ExpiresInDays is > 0 ? DateTime.UtcNow.AddDays(dto.ExpiresInDays.Value) : null;
-            var (credential, secret) = await _credentials.CreateAsync(orgId, dto.OrgUnitId, dto.Name, expires,
-                userId == Guid.Empty ? null : userId, ct);
-
-            return Ok(new
+            if (dto.DataSourceId == Guid.Empty) return BadRequest(new { Error = "dataSourceId is required." });
+            (ProviderCredential credential, string secret) created;
+            try
             {
-                credential.Id,
-                credential.Name,
-                providerKey = credential.KeyId,
-                signingSecret = secret,
-                credential.ExpiresAtUtc,
-                note = "Store the signing secret now. It is shown only once and cannot be retrieved later."
-            });
+                created = await _credentials.CreateAsync(orgId, dto.DataSourceId, dto.OrgUnitId, dto.Name, expires,
+                    userId == Guid.Empty ? null : userId, ct);
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new { Error = ex.Message });
+            }
+            var (credential, secret) = created;
+
+            return Ok(new ProviderCredentialCreatedResponse(
+                credential.Id, credential.Name, credential.KeyId, credential.DataSourceId, secret, credential.ExpiresAtUtc,
+                "Store the signing secret now. It is shown only once and cannot be retrieved later."));
         }
 
         [HttpGet("provider-credentials")]
@@ -151,10 +139,9 @@ namespace PrivacyGuard.Controllers
         {
             if (!TryGetOrganizationId(out var orgId)) return Unauthorized();
             var list = await _credentials.ListAsync(orgId, ct);
-            return Ok(list.Select(c => new
-            {
-                c.Id, c.Name, providerKey = c.KeyId, c.OrgUnitId, c.IsActive, c.ExpiresAtUtc, c.CreatedAtUtc, c.LastUsedAtUtc
-            }));
+            return Ok(list.Select(c => new ProviderCredentialResponse(
+                c.Id, c.Name, c.KeyId, c.DataSourceId, c.DataSource?.SourceName, c.OrgUnitId, c.IsActive,
+                c.ExpiresAtUtc, c.CreatedAtUtc, c.LastUsedAtUtc)));
         }
 
         [HttpDelete("provider-credentials/{id:guid}")]

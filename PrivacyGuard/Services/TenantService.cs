@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
 using PrivacyGuard.DTOs;
@@ -70,24 +70,7 @@ namespace PrivacyGuard.Services
                 CreatedAt = currentTime
             };
 
-            var dpoRole = new Role
-            {
-                Id = Guid.NewGuid(),
-                OrganizationId = orgId,
-                Name = "DPO",
-                Description = "Data Protection Officer (DPIA, Breach, Retention, Audit & Consent governance)",
-                CreatedAt = currentTime
-            };
-
-            // DPO chhutti par ho to SuperAdmin kisi ko ye role deta hai; shuru mein ye kisi ko assigned nahi hota
-            var deputyDpoRole = new Role
-            {
-                Id = Guid.NewGuid(),
-                OrganizationId = orgId,
-                Name = RoleGuard.DeputyDpoRole,
-                Description = "Approves in place of the DPO while the DPO is unavailable. Assign temporarily and remove afterwards.",
-                CreatedAt = currentTime
-            };
+            // DPO role yahan nahi banta: SuperAdmin Roles screen se "DPO" role banata hai aur zaroori permissions deta hai.
 
             var staffRole = new Role
             {
@@ -99,7 +82,7 @@ namespace PrivacyGuard.Services
             };
 
 
-            var defaultRole = new List<Role> { superAdminRole, dpoRole, deputyDpoRole, staffRole };
+            var defaultRole = new List<Role> { superAdminRole, staffRole };
 
             var newAdmin = new User
             {

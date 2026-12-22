@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
@@ -53,7 +53,7 @@ namespace PrivacyGuard.Services
             if (!nameCheck.IsValid)
                 return (false, nameCheck.Error);
 
-            var permCheck = await ValidatePermissionIdsAsync(request.PermissionIds, callerUserId, callerIsSuper, name!);
+            var permCheck = await ValidatePermissionIdsAsync(request.PermissionIds, callerUserId, callerIsSuper);
             if (!permCheck.IsValid)
                 return (false, permCheck.Error);
 
@@ -141,7 +141,7 @@ namespace PrivacyGuard.Services
                     return (false, false, nameCheck.Error);
             }
 
-            var permCheck = await ValidatePermissionIdsAsync(dto.PermissionIds, callerUserId, callerIsSuper, newName);
+            var permCheck = await ValidatePermissionIdsAsync(dto.PermissionIds, callerUserId, callerIsSuper);
             if (!permCheck.IsValid)
                 return (false, false, permCheck.Error);
 
@@ -160,16 +160,6 @@ namespace PrivacyGuard.Services
                     ?? Enumerable.Empty<int>();
 
                 finalPermissionIds = finalPermissionIds.Union(preserved).ToList();
-            }
-
-            // Purane data mein kisi non-approver role par approval permission bachi ho to wo bhi yahin hat jaaye
-            if (!RoleGuard.IsApproverRole(newName))
-            {
-                var dpoOnlyIds = (await _roleRepository.GetAllPermissionsAsync())
-                    .Where(p => RoleGuard.IsDpoOnlyPermission(p.SystemName))
-                    .Select(p => p.Id)
-                    .ToHashSet();
-                finalPermissionIds = finalPermissionIds.Where(id => !dpoOnlyIds.Contains(id)).ToList();
             }
 
             var updated = await _roleRepository.UpdateRoleAndPermissionsAsync(
@@ -211,7 +201,7 @@ namespace PrivacyGuard.Services
         }
 
         private async Task<(bool IsValid, string Error, List<int> PermissionIds)> ValidatePermissionIdsAsync(
-            List<int>? requested, Guid callerUserId, bool callerIsSuper, string roleName)
+            List<int>? requested, Guid callerUserId, bool callerIsSuper)
         {
             var ids = (requested ?? new List<int>()).Distinct().ToList();
 
@@ -220,15 +210,6 @@ namespace PrivacyGuard.Services
             var allIds = allPermissions.Select(p => p.Id).ToHashSet();
             if (ids.Any(id => !allIds.Contains(id)))
                 return (false, "One or more selected permissions are invalid.", ids);
-
-            // Approval permissions sirf DPO / DeputyDPO role ko (SuperAdmin ko bhi nahi)
-            if (!RoleGuard.IsApproverRole(roleName)
-                && allPermissions.Any(p => ids.Contains(p.Id) && RoleGuard.IsDpoOnlyPermission(p.SystemName)))
-            {
-                return (false,
-                    $"Approval permissions ({string.Join(", ", RoleGuard.DpoOnlyPermissionNames)}) can only be given to the {RoleGuard.ApproverRolesText} role.",
-                    ids);
-            }
 
             // Non-super caller sirf wahi permissions de sakta hai jo uske paas khud hain
             if (!callerIsSuper)

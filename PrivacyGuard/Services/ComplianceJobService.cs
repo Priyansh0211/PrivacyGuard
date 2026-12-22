@@ -41,15 +41,20 @@ namespace PrivacyGuard.Services
         private readonly IDataPrincipalRepository _principals;
         private readonly bool _checkIdentityDuringDryRun;
 
+        private readonly IApiBridgeService _apiBridge;
+        private readonly TimeSpan _apiBridgePoll;
+
         public ComplianceJobService(IComplianceJobRepository jobRepository,ILegalHoldService legalHoldService,
             IDataSourceRepository dataSources, ISchemaFieldMappingRepository mappingRepository, IPrincipalIdentityMapService identityMaps,
             IDsarExportService dsarExport,
             IDataProtectionProvider dataProtectionProvider,IConfiguration configuration, ILogger<ComplianceJobService> logger,
             ConnectorNetworkGuard networkGuard, IMappingVersionService mappingVersions, IErasureGateService erasureGate,
             IErasureExecutorFactory erasureExecutors, ISourceConnectorFactory connectors, IIdentityLinkingService identityLinking,
-            IDataPrincipalRepository principals)
+            IDataPrincipalRepository principals, IApiBridgeService apiBridge)
         {
             _principals = principals;
+            _apiBridge = apiBridge;
+            _apiBridgePoll = TimeSpan.FromMinutes(Math.Clamp(configuration.GetValue<int?>("ApiBridge:PollMinutes") ?? 15, 1, 1440));
             _identityLinking = identityLinking;
             _checkIdentityDuringDryRun = configuration.GetValue<bool?>("IdentityLinking:CheckDuringDryRun") ?? true;
             _erasureExecutors = erasureExecutors;
@@ -114,6 +119,48 @@ namespace PrivacyGuard.Services
 
             foreach (var ds in dataSources)
             {
+                // API Bridge: Kavach has no columns or mapping here. The source system erases / exports by the person's key.
+                if (ds.ConnectionMode == ConnectorModes.ApiBridge)
+                {
+                    var bridgeHold = request.DataPrincipalId.HasValue
+                                     && request.JobType is ComplianceJobType.Erasure or ComplianceJobType.RetentionSweep
+                                     && await _legalHoldService.IsPrincipalOnHoldAsync(request.DataPrincipalId.Value, organizationId, ds.Id, cancellationToken);
+                    if (bridgeHold) anyBlockedByLegalHold = true;
+
+                    string? bridgeBlock = null;
+                    if (string.IsNullOrWhiteSpace(ds.ApiBridgeEndpointUrl) || string.IsNullOrWhiteSpace(ds.EncryptedApiBridgeSecret))
+                    {
+                        bridgeBlock = "Blocked: set the API Bridge endpoint and create its signing secret first.";
+                        anyBlockedByMapping = true;
+                    }
+
+                    var keyCount = request.DataPrincipalId.HasValue
+                        ? (await _identityMaps.GetExternalKeysAsync(organizationId, request.DataPrincipalId.Value, ds.Id, cancellationToken)).Count
+                        : 0;
+
+                    steps.Add(new ComplianceJobStep
+                    {
+                        OrganizationId = organizationId,
+                        DataSourceId = ds.Id,
+                        Status = bridgeHold || bridgeBlock != null ? ComplianceStepStatus.Blocked : ComplianceStepStatus.Pending,
+                        EstimatedRows = keyCount,
+                        ErrorSanitized = bridgeHold ? "Blocked due to active legal hold." : bridgeBlock
+                    });
+                    dryRunDetails.Add(new
+                    {
+                        dataSourceId = ds.Id,
+                        sourceName = ds.SourceName,
+                        connectionMode = ds.ConnectionMode,
+                        onLegalHold = bridgeHold,
+                        blockedReason = bridgeHold ? "Active legal hold." : bridgeBlock,
+                        linkedKeys = keyCount,
+                        note = keyCount == 0
+                            ? "The person has no key in this source: nothing will be sent there."
+                            : "Kavach will send a signed request with the person's key; the source system does the work and reports back."
+                    });
+                    continue;
+                }
+
                 // Step 4: external sources are planned on the DPO-approved mapping version, not on live mappings.
                 List<SchemaFieldMapping> dsMappings;
                 Guid? mappingVersionId = null;
@@ -274,10 +321,10 @@ namespace PrivacyGuard.Services
             if (job.Status is ComplianceJobStatus.Completed or ComplianceJobStatus.Cancelled)
                 return MapToResponse(job);
 
-            // Do aankhon ka niyam: jisne job banaya wo khud approve nahi karega (DPO ho ya DeputyDPO)
+            // Do aankhon ka niyam: jisne job banaya wo khud approve nahi karega, chahe uske paas approval permission ho
             if (job.RequestedByUserId.HasValue && job.RequestedByUserId.Value == approvedByUserId)
                 throw new InvalidOperationException(
-                    $"You created this job, so you cannot approve it. Another approver ({RoleGuard.ApproverRolesText}) must approve it.");
+                    "You created this job, so you cannot approve it. Another user with the ComplianceJob.Approve permission must approve it.");
 
             job.ApprovedByUserId = approvedByUserId;
             job.ApprovedAtUtc = DateTime.UtcNow;
@@ -429,6 +476,12 @@ namespace PrivacyGuard.Services
                         continue;
                     }
 
+                    if (ds.ConnectionMode == ConnectorModes.ApiBridge)
+                    {
+                        await RunApiBridgeStepAsync(job, step, ds, cancellationToken);
+                        continue;
+                    }
+
                     // Step 4: run on the approved mapping version the dry run was planned on. If a newer version
                     // was approved since, stop and ask for a new dry run, so the DPO's latest decision
                     // (for example a new retention exemption) is never skipped.
@@ -529,6 +582,10 @@ namespace PrivacyGuard.Services
                 var (status, nextAttempt, completedAt) = DecideOutcome(job);
                 await _jobRepository.CompleteAttemptAsync(
                     job.Id, workerId, status, nextAttempt, completedAt, CancellationToken.None);
+
+                // Only waiting for an API Bridge source is not a failed attempt: give the attempt back.
+                if (status == ComplianceJobStatus.Queued && job.Steps.Any(s => s.Status == ComplianceStepStatus.WaitingForSource))
+                    await _jobRepository.UndoAttemptCountAsync(job.Id, CancellationToken.None);
             }
             catch (LeaseLostException)
             {
@@ -597,6 +654,12 @@ namespace PrivacyGuard.Services
             if (steps.Any(s => s.Status == ComplianceStepStatus.Blocked))
             {
                 return (ComplianceJobStatus.Blocked, null, null);
+            }
+
+            // API Bridge: a source system is still working. Look again later; its result webhook wakes the job sooner.
+            if (steps.Any(s => s.Status == ComplianceStepStatus.WaitingForSource))
+            {
+                return (ComplianceJobStatus.Queued, now.Add(_apiBridgePoll), null);
             }
 
             // Agar saare steps complete ho chuke hain
@@ -779,6 +842,34 @@ namespace PrivacyGuard.Services
             step.ErrorSanitized = result.Message is { Length: > 1000 } m ? m[..1000] : result.Message;
             step.CompletedAtUtc = DateTime.UtcNow;
             await _jobRepository.UpdateStepAsync(step, cancellationToken);
+        }
+
+        private async Task RunApiBridgeStepAsync(ComplianceJob job, ComplianceJobStep step, DataSourceConfig ds,
+            CancellationToken cancellationToken)
+        {
+            var outcome = await _apiBridge.RunStepAsync(job, step, ds, cancellationToken);
+            switch (outcome.State)
+            {
+                case ApiBridgeStepState.Completed:
+                    step.Status = ComplianceStepStatus.Completed;
+                    step.MatchedRows = outcome.AffectedRows;
+                    step.AffectedRows = outcome.AffectedRows;
+                    step.VerifiedZeroAfter = false; // Kavach cannot look into this database: the source system's word is the evidence
+                    step.ErrorSanitized = outcome.Message;
+                    step.CompletedAtUtc = DateTime.UtcNow;
+                    await _jobRepository.UpdateStepAsync(step, cancellationToken);
+                    break;
+
+                case ApiBridgeStepState.Waiting:
+                    step.Status = ComplianceStepStatus.WaitingForSource;
+                    step.ErrorSanitized = outcome.Message;
+                    await _jobRepository.UpdateStepAsync(step, cancellationToken);
+                    break;
+
+                default:
+                    await FailStepAsync(step, outcome.Message ?? "API Bridge request failed.", cancellationToken);
+                    break;
+            }
         }
 
         private async Task FailStepAsync(ComplianceJobStep step, string message, CancellationToken cancellationToken)

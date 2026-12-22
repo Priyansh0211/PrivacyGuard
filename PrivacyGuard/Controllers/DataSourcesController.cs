@@ -12,10 +12,12 @@ namespace PrivacyGuard.Controllers
     public class DataSourcesController : ControllerBase
     {
         private readonly IDataSourceService _dataSourceService;
+        private readonly IApiBridgeService _apiBridge;
 
-        public DataSourcesController(IDataSourceService dataSourceService)
+        public DataSourcesController(IDataSourceService dataSourceService, IApiBridgeService apiBridge)
         {
             _dataSourceService = dataSourceService;
+            _apiBridge = apiBridge;
         }
 
         private bool TryGetOrganizationId(out Guid organizationId)
@@ -100,6 +102,86 @@ namespace PrivacyGuard.Controllers
 
             var deleted = await _dataSourceService.DeleteAsync(id, orgId, ct);
             return deleted ? NoContent() : NotFound();
+        }
+
+        /// <summary>
+        /// Step 8: the databases this login may open on a server, marked when Kavach already has them.
+        /// Body: dbType + host/port/trustServerCertificate/discovery, or dbType + fromDataSourceId (reuse a saved login).
+        /// </summary>
+        [HttpPost("discover-databases")]
+        [HasPermission("DataSource.Manage")]
+        public async Task<IActionResult> DiscoverDatabases([FromBody] DiscoverDatabasesRequest request, CancellationToken ct)
+        {
+            if (!TryGetOrganizationId(out var orgId))
+                return BadRequest(new { message = "OrganizationId claim missing in token." });
+
+            try
+            {
+                return Ok(await _dataSourceService.DiscoverDatabasesAsync(orgId, request, ct));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { message = ex.Message });
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
+        }
+
+        /// <summary>Step 8: one Direct DB data source per chosen database of one server (max 50). Per-database results.</summary>
+        [HttpPost("bulk")]
+        [HasPermission("DataSource.Manage")]
+        public async Task<IActionResult> CreateBulk([FromBody] BulkCreateDataSourcesRequest request, CancellationToken ct)
+        {
+            if (!TryGetOrganizationId(out var orgId))
+                return BadRequest(new { message = "OrganizationId claim missing in token." });
+
+            try
+            {
+                return Ok(await _dataSourceService.CreateBulkAsync(orgId, request, ct));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { message = ex.Message });
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
+        }
+
+        /// <summary>
+        /// API Bridge: creates a new signing secret for the requests Kavach sends to the source system.
+        /// The old secret stops working at once. The new one is shown only in this answer.
+        /// </summary>
+        [HttpPost("{id:guid}/api-bridge/secret")]
+        [HasPermission("DataSource.Manage")]
+        public async Task<IActionResult> RotateApiBridgeSecret(Guid id, CancellationToken ct)
+        {
+            if (!TryGetOrganizationId(out var orgId))
+                return BadRequest(new { message = "OrganizationId claim missing in token." });
+
+            try
+            {
+                return Ok(await _apiBridge.RotateSecretAsync(orgId, id, ct));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { message = ex.Message });
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
         }
 
         [HttpPost("{id:guid}/test-connection")]

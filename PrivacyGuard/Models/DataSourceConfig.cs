@@ -42,6 +42,13 @@ namespace PrivacyGuard.Models
         /// <summary>TLS is always required; this only skips certificate-chain validation (self-signed servers).</summary>
         public bool TrustServerCertificate { get; set; } = false;
 
+        /// <summary>API Bridge: HTTPS address of the source system that takes erasure and DSAR requests.</summary>
+        [MaxLength(500)]
+        public string? ApiBridgeEndpointUrl { get; set; }
+
+        /// <summary>API Bridge: secret Kavach signs its requests with (encrypted). The source uses it to check them.</summary>
+        public string? EncryptedApiBridgeSecret { get; set; }
+
         [MaxLength(100)]
         public string? ServerVersion { get; set; }
 
