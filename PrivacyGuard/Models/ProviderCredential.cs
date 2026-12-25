@@ -3,8 +3,8 @@ using System.ComponentModel.DataAnnotations;
 namespace PrivacyGuard.Models
 {
     /// <summary>
-    /// Login of an external system (ERP, HMIS, on-prem agent) that pushes data principals.
-    /// KeyId is sent in X-Provider-Key; the secret signs each request body (HMAC-SHA256) and is stored encrypted.
+    /// Webhook key of an external system (ERP, HMIS) that pushes data principals for one ApiBridge data source.
+    /// KeyId is sent in X-Provider-Key; the secret signs "timestamp.body" (HMAC-SHA256) and is stored encrypted.
     /// </summary>
     public class ProviderCredential
     {
@@ -13,6 +13,12 @@ namespace PrivacyGuard.Models
 
         [Required]
         public Guid OrganizationId { get; set; }
+
+        /// <summary>The ApiBridge data source these people come from. Their keys are linked per this source.</summary>
+        [Required]
+        public Guid DataSourceId { get; set; }
+
+        public DataSourceConfig? DataSource { get; set; }
 
         /// <summary>Imported people land in this branch (null = organisation level).</summary>
         public Guid? OrgUnitId { get; set; }

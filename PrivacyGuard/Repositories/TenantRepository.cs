@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using PrivacyGuard.Data;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Helpers;
@@ -40,15 +40,7 @@ namespace PrivacyGuard.Repositories
                     var allPermissions = await _context.Permissions.ToListAsync();
                     var rolePermissions = new List<RolePermission>();
 
-                    // DPO aur Staff ke liye default permission sets
-                    var dpoPermissionPrefixes = new[]
-                    {
-                "DPIA.", "Breach.", "Retention.", "Audit.", "Compliance.",
-                "Notices.View", "Consent.View", "Grievance.View", "PrivacyRequest.View", "Reports.",
-                // Data connectors: approval sirf DPO ka (RoleGuard.DpoOnlyPermissionNames), plus dekhne ki permissions
-                "Mapping.Approve", "ComplianceJob.Approve", "ComplianceJob.View", "DataSource.View"
-            };
-
+                    // Staff ke liye default permission set. DPO role SuperAdmin khud banata hai aur permissions chunta hai.
                     var staffPermissionNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 "Notices.View", "Notices.Create", "Notices.Update",
@@ -65,22 +57,9 @@ namespace PrivacyGuard.Repositories
 
                         if (string.Equals(role.Name, "SuperAdmin", StringComparison.OrdinalIgnoreCase))
                         {
-                            // Sab kuch, approval chhod kar: wo sirf DPO ka hai
-                            matchedPermissions = allPermissions.Where(p => !RoleGuard.IsDpoOnlyPermission(p.SystemName));
-                        }
-                        else if (RoleGuard.IsDeputyDpoRole(role.Name))
-                        {
-                            // DPO ki jagah sirf approve karna, plus wo dekhna jo approve karna hai
-                            matchedPermissions = allPermissions.Where(p =>
-                                RoleGuard.IsDpoOnlyPermission(p.SystemName)
-                                || p.SystemName == "DataSource.View"
-                                || p.SystemName == "ComplianceJob.View");
-                        }
-                        else if (string.Equals(role.Name, "DPO", StringComparison.OrdinalIgnoreCase))
-                        {
-                            matchedPermissions = allPermissions.Where(p =>
-                                dpoPermissionPrefixes.Any(prefix =>
-                                    p.SystemName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)));
+                            // Sab kuch, approval chhod kar (default off). SuperAdmin chahe to Roles screen se apne
+                            // role ya DPO role ko Mapping.Approve / ComplianceJob.Approve de sakta hai.
+                            matchedPermissions = allPermissions.Where(p => !RoleGuard.IsApprovalPermission(p.SystemName));
                         }
                         else
                         {

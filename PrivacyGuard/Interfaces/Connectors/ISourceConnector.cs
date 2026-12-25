@@ -15,6 +15,18 @@ namespace PrivacyGuard.Interfaces.Connectors
 
         int DefaultPort { get; }
 
+        /// <summary>
+        /// The database every login can open to look around the server (master / information_schema / postgres).
+        /// Used only to list the server's databases.
+        /// </summary>
+        string ServerDefaultDatabase { get; }
+
+        /// <summary>
+        /// Step 8: the user databases on this server that this login may open (system databases left out), by name.
+        /// Metadata only. connectionString points at <see cref="ServerDefaultDatabase"/>.
+        /// </summary>
+        Task<List<string>> ListDatabasesAsync(string connectionString, CancellationToken cancellationToken);
+
         /// <summary>Builds a connection string with TLS forced on.</summary>
         string BuildConnectionString(ConnectionDetails details);
 

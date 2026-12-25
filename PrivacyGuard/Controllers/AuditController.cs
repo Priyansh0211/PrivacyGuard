@@ -28,7 +28,6 @@ namespace PrivacyGuard.Controllers
             {
                 return Unauthorized(new { Error = "Invalid token or organization data." });
             }
-
             var logs = await _auditService.GetOrganizationLogsAsync(organizationId);
             return Ok(logs);
         }

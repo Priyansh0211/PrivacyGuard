@@ -1,4 +1,4 @@
-﻿using PrivacyGuard.Helpers;
+using PrivacyGuard.Helpers;
 using PrivacyGuard.Models;
 using System;
 using System.Collections.Generic;
@@ -353,9 +353,9 @@ namespace PrivacyGuard.Data
                 context.SaveChanges();
             }
 
-            // Existing SuperAdmin / SystemAdmin roles ko bhi naye permissions do,
-            // approval wali chhod kar: wo sirf DPO ki hain (EnsureDpoApprovalRights).
-            var superWanted = wantedNames.Where(n => !RoleGuard.IsDpoOnlyPermission(n)).ToList();
+            // Existing SuperAdmin / SystemAdmin roles ko bhi naye permissions do, approval wali chhod kar
+            // (default off). SuperAdmin ne khud on ki ho to yahan se hatti nahi: ye method sirf jodta hai.
+            var superWanted = wantedNames.Where(n => !RoleGuard.IsApprovalPermission(n)).ToList();
             var permIds = context.Permissions
                 .Where(p => superWanted.Contains(p.SystemName))
                 .Select(p => p.Id)
@@ -388,78 +388,34 @@ namespace PrivacyGuard.Data
         }
 
         /// <summary>
-        /// Approval sirf DPO aur DeputyDPO de sakte hain (Mapping.Approve, ComplianceJob.Approve).
-        /// Har organization mein: DPO aur DeputyDPO role na hon to banao, dono ko approval + dekhne ki
-        /// permissions do, aur baaki har role (SuperAdmin, Admin, custom...) se approval permissions hata do.
-        /// DeputyDPO role khaali banta hai: DPO chhutti par ho to SuperAdmin kisi ko ye role deta hai.
-        /// Har startup par chalta hai; dobara chalne se kuch duplicate nahi banta.
+        /// DeputyDPO role ab nahi hai. Pichhle version ne har organization mein ek "DeputyDPO" role banaya tha:
+        /// jis DeputyDPO role par koi user nahi hai, use (uski permissions ke saath) hata do.
+        /// Kisi user ko wo role mila hua hai to role nahi hatta: SuperAdmin pehle us user ko doosra role de.
+        /// Har startup par chalta hai; kuch na mile to kuch nahi karta.
         /// </summary>
-        public static void EnsureDpoApprovalRights(ApplicationDbContext context)
+        public static void RemoveUnusedDeputyDpoRoles(ApplicationDbContext context)
         {
-            // Approver ko approve karne ke liye ye sab dekhna bhi padta hai
-            var approverNeeds = RoleGuard.DpoOnlyPermissionNames
-                .Concat(new[] { "DataSource.View", "ComplianceJob.View" })
+            var deputyRoleIds = context.Roles
+                .Where(r => r.Name == "DeputyDPO")
+                .Select(r => r.Id)
                 .ToList();
+            if (deputyRoleIds.Count == 0) return;
 
-            var permissions = context.Permissions
-                .Where(p => approverNeeds.Contains(p.SystemName))
-                .ToList();
-            if (permissions.Count == 0) return; // EnsureConnectorPermissions abhi chala nahi
-
-            var dpoOnlyIds = permissions
-                .Where(p => RoleGuard.IsDpoOnlyPermission(p.SystemName))
-                .Select(p => p.Id)
+            var inUse = context.Users
+                .Where(u => u.RoleId != null && deputyRoleIds.Contains(u.RoleId.Value))
+                .Select(u => u.RoleId!.Value)
+                .Distinct()
                 .ToHashSet();
-            var approverNeedIds = permissions.Select(p => p.Id).ToList();
+            inUse.UnionWith(context.DataPrincipals
+                .Where(p => p.RoleId != null && deputyRoleIds.Contains(p.RoleId.Value))
+                .Select(p => p.RoleId!.Value)
+                .Distinct());
 
-            var approverRoles = new[]
-            {
-                (Name: RoleGuard.DpoRole, Description: "Data Protection Officer (DPIA, Breach, Retention, Audit & Consent governance)"),
-                (Name: RoleGuard.DeputyDpoRole, Description: "Approves in place of the DPO while the DPO is unavailable. Assign temporarily and remove afterwards.")
-            };
+            var removable = deputyRoleIds.Where(id => !inUse.Contains(id)).ToList();
+            if (removable.Count == 0) return;
 
-            foreach (var orgId in context.Organizations.Select(o => o.OrganizationId).ToList())
-            {
-                var roles = context.Roles.Where(r => r.OrganizationId == orgId).ToList();
-                var approverIds = new List<Guid>();
-
-                foreach (var wanted in approverRoles)
-                {
-                    var role = roles.FirstOrDefault(r => string.Equals(r.Name?.Trim(), wanted.Name, StringComparison.OrdinalIgnoreCase));
-                    if (role == null)
-                    {
-                        role = new Role
-                        {
-                            Id = Guid.NewGuid(),
-                            OrganizationId = orgId,
-                            Name = wanted.Name,
-                            Description = wanted.Description,
-                            CreatedAt = DateTime.UtcNow
-                        };
-                        context.Roles.Add(role);
-                        roles.Add(role);
-                    }
-
-                    approverIds.Add(role.Id);
-
-                    var has = context.RolePermissions
-                        .Where(rp => rp.RoleId == role.Id)
-                        .Select(rp => rp.PermissionId)
-                        .ToHashSet();
-
-                    foreach (var pid in approverNeedIds.Where(id => !has.Contains(id)))
-                    {
-                        context.RolePermissions.Add(new RolePermission { Id = Guid.NewGuid(), RoleId = role.Id, PermissionId = pid });
-                    }
-                }
-
-                var otherRoleIds = roles.Where(r => !approverIds.Contains(r.Id)).Select(r => r.Id).ToList();
-                var wrong = context.RolePermissions
-                    .Where(rp => otherRoleIds.Contains(rp.RoleId) && dpoOnlyIds.Contains(rp.PermissionId))
-                    .ToList();
-                context.RolePermissions.RemoveRange(wrong);
-            }
-
+            context.RolePermissions.RemoveRange(context.RolePermissions.Where(rp => removable.Contains(rp.RoleId)));
+            context.Roles.RemoveRange(context.Roles.Where(r => removable.Contains(r.Id)));
             context.SaveChanges();
         }
 

@@ -31,6 +31,18 @@ namespace PrivacyGuard.Interfaces.Services
             Guid organizationId,
             CancellationToken cancellationToken = default);
 
+        /// <summary>Step 8: the databases this login may open on the server. Throws ArgumentException / InvalidOperationException (safe to show).</summary>
+        Task<DiscoverDatabasesResponse> DiscoverDatabasesAsync(
+            Guid organizationId,
+            DiscoverDatabasesRequest request,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>Step 8: one data source per chosen database. A failure of one database does not stop the others.</summary>
+        Task<BulkCreateDataSourcesResponse> CreateBulkAsync(
+            Guid organizationId,
+            BulkCreateDataSourcesRequest request,
+            CancellationToken cancellationToken = default);
+
         Task<ConnectionHealthResult> TestConnectionAsync(
             Guid id,
             Guid organizationId,
