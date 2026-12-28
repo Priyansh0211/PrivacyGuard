@@ -22,8 +22,6 @@ namespace PrivacyGuard.Interfaces.Services
         // Data Principal page ke liye: branch scoped
         Task<bool> AnonymizeDataPrincipalAsync(Guid dataPrincipalId, Guid organizationId, string? callerRole, Guid callerUnitId);
 
-        Task<(int SuccessCount, string Message)> BulkImportPrincipalsAsync(List<DataPrincipalDto> dtos, Guid organizationId, Guid? orgUnitId = null);
-
         Task<int> GetTotalPrincipalsCountAsync(Guid organizationId, Guid? orgUnitId, string? callerRole, Guid callerUnitId);
 
         Task<bool> UpdateDataPrincipalAsync(Guid id, DataPrincipalDto dto, Guid organizationId, string? callerRole, Guid callerUnitId);

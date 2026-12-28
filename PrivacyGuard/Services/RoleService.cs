@@ -37,7 +37,8 @@ namespace PrivacyGuard.Services
                     Actions = g.Select(p => new PermissionActionDto
                     {
                         PermissionId = p.Id,
-                        ActionName = p.ActionName
+                        ActionName = p.ActionName,
+                        SystemName = p.SystemName
                     }).ToList()
                 })
                 .ToList();
@@ -93,7 +94,8 @@ namespace PrivacyGuard.Services
                     Actions = g.Select(p => new PermissionActionDto
                     {
                         PermissionId = p.Id,
-                        ActionName = p.ActionName
+                        ActionName = p.ActionName,
+                        SystemName = p.SystemName
                     }).ToList()
                 })
                 .ToList();

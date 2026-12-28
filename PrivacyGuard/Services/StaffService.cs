@@ -23,7 +23,7 @@ namespace PrivacyGuard.Services
         public async Task<(bool IsSuccess, StaffResponseDto? Staff, string ErrorMessage)> CreateStaffAsync(
     CreateStaffDto dto, Guid organizationId, Guid callerUserId, string? callerRole, Guid callerUnitId)
         {
-            if (await _staffRepository.StaffExistsAsync(dto.Email))
+            if (await _staffRepository.StaffExistsAsync((dto.Email ?? string.Empty).Trim()))
             {
                 return (false, null, "User with this email already exists.");
             }
@@ -72,7 +72,7 @@ namespace PrivacyGuard.Services
             var newStaff = new User
             {
                 FullName = dto.Name,
-                Email = dto.Email,
+                Email = (dto.Email ?? string.Empty).Trim(),
                 PasswordHash = PasswordHelper.Hash(dto.Password),
                 ReferenceId = PrivacyHelper.GenerateUserReferenceId(),
                 RoleId = role.Id,

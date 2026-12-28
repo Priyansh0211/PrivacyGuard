@@ -81,6 +81,7 @@ namespace PrivacyGuard.Repositories
 
             var requests = await query
                 .OrderByDescending(r => r.CreatedAt)
+                .ThenByDescending(r => r.RequestId)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .ToListAsync();

@@ -6,6 +6,7 @@ namespace PrivacyGuard.Interfaces.Services
     {
         Task<(bool IsSuccess, string ErrorMessage)> ReportIncidentAsync(Guid userId, ReportBreachDto dto);
         Task<List<BreachResponseDto>> GetAllIncidentsAsync(Guid organizationId);
+        Task<List<BreachResponseDto>> GetMyReportsAsync(Guid organizationId, Guid userId);
 
         Task<(bool IsSuccess, string ErrorMessage)> AssignIncidentAsync(Guid incidentId, Guid organizationId, Guid adminUserId);
         Task<(bool IsSuccess, string ErrorMessage)> UpdateIncidentStatusAsync(Guid incidentId, Guid organizationId, Guid adminUserId, UpdateBreachStatusDto dto);

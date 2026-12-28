@@ -17,6 +17,7 @@ namespace PrivacyGuard.Controllers
     public sealed class IngestionController : ControllerBase
     {
         private readonly IDirectDbIngestionService _directDb;
+        private readonly ICsvIngestionService _csv;
         private readonly IIngestionJobService _jobs;
         private readonly IProviderCredentialService _credentials;
         private readonly IChunkIngestionPipeline _pipeline;
@@ -24,12 +25,14 @@ namespace PrivacyGuard.Controllers
 
         public IngestionController(
             IDirectDbIngestionService directDb,
+            ICsvIngestionService csv,
             IIngestionJobService jobs,
             IProviderCredentialService credentials,
             IChunkIngestionPipeline pipeline,
             IngestionRuntime runtime)
         {
             _directDb = directDb;
+            _csv = csv;
             _jobs = jobs;
             _credentials = credentials;
             _pipeline = pipeline;
@@ -69,6 +72,70 @@ namespace PrivacyGuard.Controllers
                 return Conflict(new { Error = ex.Message });
             }
         }
+
+        // ---- CSV upload (third channel). 25 MB, up to 200,000 rows. Same matching rules as Direct DB and Webhook.
+
+        // Checks a file without loading anything: which columns were understood, how many rows are valid, and why
+        // the others are not. Upload the same file to csv/start to load it.
+        [HttpPost("csv/preview")]
+        [HasPermission("Ingestion.Manage")]
+        [RequestSizeLimit(CsvMaxBytes)]
+        [RequestFormLimits(MultipartBodyLengthLimit = CsvMaxBytes)]
+        public async Task<IActionResult> PreviewCsv([FromForm] CsvIngestionUploadDto dto, CancellationToken ct)
+        {
+            if (!TryGetOrganizationId(out var orgId)) return Unauthorized();
+            if (dto.File == null || dto.File.Length == 0) return BadRequest(new { Error = "Choose a CSV file." });
+
+            try
+            {
+                await using var stream = dto.File.OpenReadStream();
+                return Ok(await _csv.PreviewAsync(orgId, dto.File.FileName, stream, dto.KeyColumn, ct));
+            }
+            catch (Exception ex) when (ex is InvalidDataException or CsvHelper.CsvHelperException)
+            {
+                return BadRequest(new { Error = CsvError(ex) });
+            }
+        }
+
+        // Stages every row and starts an ingestion job; answers when the rows are safely staged.
+        // Follow the job with GET jobs/{jobId}; rejected and review rows are under jobs/{jobId}/failures.
+        [HttpPost("csv/start")]
+        [HasPermission("Ingestion.Manage")]
+        [RequestSizeLimit(CsvMaxBytes)]
+        [RequestFormLimits(MultipartBodyLengthLimit = CsvMaxBytes)]
+        public async Task<IActionResult> StartCsv([FromForm] CsvIngestionUploadDto dto, CancellationToken ct)
+        {
+            if (!TryGetOrganizationId(out var orgId)) return Unauthorized();
+            if (dto.File == null || dto.File.Length == 0) return BadRequest(new { Error = "Choose a CSV file." });
+
+            if (dto.OrgUnitId.HasValue && !await _credentials.OrgUnitExistsAsync(dto.OrgUnitId.Value, orgId, ct))
+                return BadRequest(new { Error = "The branch does not exist in this organisation." });
+
+            try
+            {
+                await using var stream = dto.File.OpenReadStream();
+                var started = await _csv.StartAsync(orgId, dto.OrgUnitId, dto.DataSourceId, dto.File.FileName, stream, dto.KeyColumn, ct);
+                return Accepted(started);
+            }
+            catch (IngestionNotReadyException ex)
+            {
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { Error = ex.Message });
+            }
+            catch (Exception ex) when (ex is InvalidDataException or CsvHelper.CsvHelperException)
+            {
+                return BadRequest(new { Error = CsvError(ex) });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Error = ex.Message });
+            }
+        }
+
+        private const long CsvMaxBytes = 25L * 1024 * 1024;
+
+        private static string CsvError(Exception ex) => ex is CsvHelper.CsvHelperException
+            ? "The file could not be read as CSV. Save it from Excel as \"CSV UTF-8 (Comma delimited)\" and try again."
+            : ex.Message;
 
         [HttpGet("jobs")]
         [HasPermission("Ingestion.View")]

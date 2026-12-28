@@ -13,14 +13,78 @@ namespace PrivacyGuard.Services
     {
         private readonly IPrivacyRequestRepository _repository;
         private readonly IDataPrincipalService _dataPrincipalService;
+        private readonly IComplianceJobService _jobService;
+        private readonly IComplianceJobRepository _jobRepository;
 
-        // UPDATED: Constructor ab IDataPrincipalService ko inject kar raha hai Data Erasure ke liye
+        // Requests that are closed cannot start a job.
+        private static readonly PrivacyRequestStatus[] ClosedStatuses =
+        {
+            PrivacyRequestStatus.Fulfilled, PrivacyRequestStatus.Rejected,
+            PrivacyRequestStatus.Withdrawn, PrivacyRequestStatus.Expired
+        };
+
         public PrivacyRequestService(
             IPrivacyRequestRepository repository,
-            IDataPrincipalService dataPrincipalService)
+            IDataPrincipalService dataPrincipalService,
+            IComplianceJobService jobService,
+            IComplianceJobRepository jobRepository)
         {
             _repository = repository;
             _dataPrincipalService = dataPrincipalService;
+            _jobService = jobService;
+            _jobRepository = jobRepository;
+        }
+
+        // Which Kavach job carries out a request: erasure for Erasure, a data export for Access and Portability.
+        // Other types (Correction, Update, ...) are handled by hand.
+        public static ComplianceJobType? JobTypeFor(PrivacyRequestType type) => type switch
+        {
+            PrivacyRequestType.Erasure => ComplianceJobType.Erasure,
+            PrivacyRequestType.Access or PrivacyRequestType.Portability => ComplianceJobType.DsarExport,
+            _ => null
+        };
+
+        public async Task<ComplianceJobResponse> StartComplianceJobAsync(
+            Guid requestId, Guid organizationId, Guid? userId, IReadOnlyList<Guid>? targetDataSourceIds,
+            CancellationToken cancellationToken = default)
+        {
+            var request = await _repository.GetByIdAsync(requestId, organizationId)
+                          ?? throw new KeyNotFoundException("Privacy request not found.");
+
+            if (ClosedStatuses.Contains(request.Status))
+                throw new InvalidOperationException($"This request is already {request.Status}; it cannot start a job.");
+            if (request.Status == PrivacyRequestStatus.IdentityPending)
+                throw new InvalidOperationException("Verify the person's identity before starting the job.");
+
+            var jobType = JobTypeFor(request.RequestType)
+                          ?? throw new InvalidOperationException(
+                              $"A {request.RequestType} request is handled by hand. Kavach jobs do erasure and data export only.");
+
+            // One live job per request: a job that is not cancelled is returned again instead of making a second.
+            var existing = await _jobRepository.GetBySourceRequestAsync(requestId, organizationId, cancellationToken);
+            var live = existing.FirstOrDefault(j => j.JobType == jobType && j.Status != ComplianceJobStatus.Cancelled);
+            if (live != null)
+                return (await _jobService.GetByIdAsync(live.Id, organizationId, cancellationToken))!;
+
+            var attempt = existing.Count(j => j.JobType == jobType) + 1;
+            var job = await _jobService.CreateAndDryRunAsync(organizationId, new CreateComplianceJobRequest(
+                    DataPrincipalId: request.DataPrincipalId,
+                    SourceRequestId: request.RequestId,
+                    JobType: jobType,
+                    IdempotencyKey: $"privacy-request:{request.RequestId:N}:{jobType}:{attempt}",
+                    CorrelationId: request.ReferenceId,
+                    TargetDataSourceIds: targetDataSourceIds),
+                userId, cancellationToken);
+
+            // The request is now being worked on.
+            if (request.Status is PrivacyRequestStatus.Submitted or PrivacyRequestStatus.Verified or PrivacyRequestStatus.AwaitingPrincipal)
+            {
+                request.Status = PrivacyRequestStatus.InProgress;
+                _repository.Update(request);
+                await _repository.SaveChangesAsync();
+            }
+
+            return job;
         }
 
         public async Task<PrivacyRequest> RaiseRequestAsync(CreatePrivacyRequestDto requestDto, Guid organizationId)
@@ -65,6 +129,14 @@ namespace PrivacyGuard.Services
                 // ==============================================================
                 if (parsedStatus == PrivacyRequestStatus.Fulfilled && existingRequest.RequestType == PrivacyRequestType.Erasure)
                 {
+                    // If an erasure job was started for this request, it must finish first: closing by hand
+                    // would erase only Kavach's copy while the job is still working on the source systems.
+                    var jobs = await _jobRepository.GetBySourceRequestAsync(requestId, organizationId);
+                    if (jobs.Any(j => j.JobType == ComplianceJobType.Erasure
+                                      && j.Status is not (ComplianceJobStatus.Completed or ComplianceJobStatus.Cancelled)))
+                        throw new InvalidOperationException(
+                            "An erasure job for this request is not finished yet. The request closes by itself when the job completes.");
+
                     var erased = await _dataPrincipalService.AnonymizeDataPrincipalAsync(existingRequest.DataPrincipalId, organizationId);
                     if (!erased)
                         throw new InvalidOperationException("Erasure not possible: data principal not found.");
@@ -158,7 +230,18 @@ namespace PrivacyGuard.Services
                 ResolutionRemarks = request.ResolutionRemarks ?? string.Empty,
 
                 IsOverdue = request.TargetResolutionDate < DateTime.UtcNow &&
-                            (request.Status != PrivacyRequestStatus.Fulfilled && request.Status != PrivacyRequestStatus.Rejected && request.Status != PrivacyRequestStatus.Withdrawn)
+                            (request.Status != PrivacyRequestStatus.Fulfilled && request.Status != PrivacyRequestStatus.Rejected && request.Status != PrivacyRequestStatus.Withdrawn),
+
+                ComplianceJobs = (await _jobRepository.GetBySourceRequestAsync(requestId, organizationId))
+                    .Select(j => new LinkedComplianceJobDto
+                    {
+                        JobId = j.Id,
+                        JobType = j.JobType.ToString(),
+                        Status = j.Status.ToString(),
+                        CreatedAtUtc = j.CreatedAtUtc,
+                        CompletedAtUtc = j.CompletedAtUtc
+                    }).ToList(),
+                SuggestedJobType = JobTypeFor(request.RequestType)?.ToString()
             };
         }
 

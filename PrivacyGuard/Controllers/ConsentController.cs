@@ -52,15 +52,34 @@ namespace PrivacyGuard.Controllers
             [FromQuery] string? purpose,
             [FromQuery] string? channel,
             [FromQuery] DateTime? fromDate,
-            [FromQuery] DateTime? toDate)
+            [FromQuery] DateTime? toDate,
+            [FromQuery] int? page,
+            [FromQuery] int? pageSize,
+            [FromQuery] string? search)
         {
             var auth = GetAuthContext();
             if (!auth.isValid) return Unauthorized();
+
+            // With ?page= one page comes back: { items, totalCount, page, pageSize, totalPages }.
+            if (page.HasValue)
+                return Ok(await _consentService.GetFilteredRecordsPageAsync(
+                    auth.orgId, reference, status, purpose, channel, fromDate, toDate, page, pageSize, search));
 
             var records = await _consentService.GetFilteredRecordsAsync(
                 auth.orgId, reference, status, purpose, channel, fromDate, toDate);
 
             return Ok(records);
+        }
+
+        // Dashboard numbers (total, active, top purposes, last N months) without loading every record.
+        [HttpGet("stats")]
+        [HasPermission("Consent.View")]
+        public async Task<IActionResult> GetConsentStats([FromQuery] int months = 6)
+        {
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
+
+            return Ok(await _consentService.GetStatsAsync(auth.orgId, months));
         }
 
         [HttpGet("record/{id}")]

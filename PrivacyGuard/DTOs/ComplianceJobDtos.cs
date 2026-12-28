@@ -22,7 +22,10 @@ namespace PrivacyGuard.DTOs
         string? ErrorSanitized,
         int RetryCount,
         DateTime? LastAttemptAtUtc,
-        DateTime? CompletedAtUtc);
+        DateTime? CompletedAtUtc,
+        // Direct DB erasure: the owner's confirmation (null until then).
+        DateTime? ManualTaskDoneAtUtc = null,
+        string? ManualTaskNote = null);
 
     public record ComplianceJobResponse(
         Guid Id,

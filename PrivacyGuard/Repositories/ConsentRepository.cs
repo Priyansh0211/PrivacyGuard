@@ -1,5 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using PrivacyGuard.Data;
+using PrivacyGuard.DTOs;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Models;
 using System;
@@ -23,12 +24,125 @@ namespace PrivacyGuard.Repositories
         public async Task<IEnumerable<ConsentRecord>> GetFilteredRecordsAsync(
             Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate)
         {
-            // DataPrincipal ka Include yahan se hata diya hai taaki purana error wapas na aaye
-            var query = _context.ConsentRecords
+            return await BuildFilteredQuery(organizationId, reference, status, purpose, channel, fromDate, toDate)
                 .Include(c => c.ConsentDetails)
                 .ThenInclude(d => d.ConsentPurpose)
-                .Where(c => c.OrganizationId == organizationId)
-                .AsQueryable();
+                .AsSplitQuery()
+                .OrderByDescending(c => c.CreatedAt)
+                .ThenByDescending(c => c.ConsentRecordId)
+                .ToListAsync();
+        }
+
+        public async Task<(List<ConsentRecord> Records, int TotalCount)> GetFilteredRecordsPageAsync(
+            Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate,
+            int page, int pageSize, string? search = null)
+        {
+            var query = BuildFilteredQuery(organizationId, reference, status, purpose, channel, fromDate, toDate);
+
+            // Free-text search box: reference, receipt, the person's id, or a purpose name.
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var text = search.Trim();
+                if (Guid.TryParse(text, out var principalId))
+                    query = query.Where(c => c.DataPrincipalId == principalId || c.ConsentRecordId == principalId);
+                else
+                    query = query.Where(c => c.ReferenceNumber.Contains(text)
+                        || c.ReceiptId.Contains(text)
+                        || c.ConsentDetails.Any(d => d.ConsentPurpose.ShortName.Contains(text)));
+            }
+
+            var total = await query.CountAsync();
+            var records = await query
+                // Several rows can share one time (older data, bulk loads). The id breaks the tie, so every row
+                // is on exactly one page and the split query loads details for the same rows.
+                .OrderByDescending(c => c.CreatedAt)
+                .ThenByDescending(c => c.ConsentRecordId)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .Include(c => c.ConsentDetails)
+                .ThenInclude(d => d.ConsentPurpose)
+                .AsSplitQuery()
+                .ToListAsync();
+            return (records, total);
+        }
+
+        public async Task<ConsentStatsDto> GetStatsAsync(Guid organizationId, DateTime firstMonthStartUtc, DateTime nowUtc)
+        {
+            var records = _context.ConsentRecords.AsNoTracking().Where(c => c.OrganizationId == organizationId);
+            var activeStatuses = new[] { ConsentStatus.Granted, ConsentStatus.PartiallyGranted };
+
+            var total = await records.CountAsync();
+            var active = await records.CountAsync(c => activeStatuses.Contains(c.OverallStatus));
+            // A first answer of "No" is stored as Withdrawn version 1: the screen shows it as "declined".
+            var withdrawn = await records.CountAsync(c => c.OverallStatus == ConsentStatus.Withdrawn && c.Version > 1);
+            var expiredOrDeclined = await records.CountAsync(c => c.OverallStatus == ConsentStatus.Expired
+                || (c.OverallStatus == ConsentStatus.Withdrawn && c.Version <= 1));
+
+            var monthRows = await records
+                .Where(c => c.CreatedAt >= firstMonthStartUtc)
+                .GroupBy(c => new { c.CreatedAt.Year, c.CreatedAt.Month })
+                .Select(g => new
+                {
+                    g.Key.Year,
+                    g.Key.Month,
+                    Recorded = g.Count(),
+                    StillActive = g.Count(c => activeStatuses.Contains(c.OverallStatus))
+                })
+                .ToListAsync();
+
+            // A purpose is "allowed" when the answer was Yes and it was not withdrawn or expired (same rule as the screen).
+            var details = _context.ConsentDetails.AsNoTracking()
+                .Where(d => d.ConsentRecord.OrganizationId == organizationId);
+
+            var totals = await details
+                .GroupBy(d => d.ConsentPurposeId)
+                .Select(g => new { PurposeId = g.Key, Count = g.Count() })
+                .ToListAsync();
+
+            var allowedCounts = await details
+                .Where(d => d.Decision == "Yes"
+                    && d.Status != "Withdrawn"
+                    && d.ConsentRecord.OverallStatus != ConsentStatus.Withdrawn
+                    && (d.ExpiryDate == null || d.ExpiryDate >= nowUtc))
+                .GroupBy(d => d.ConsentPurposeId)
+                .Select(g => new { PurposeId = g.Key, Count = g.Count() })
+                .ToListAsync();
+
+            var purposeIds = totals.Select(t => t.PurposeId).ToList();
+            var names = await _context.ConsentPurposes.AsNoTracking()
+                .Where(p => purposeIds.Contains(p.ConsentPurposeId))
+                .Select(p => new { p.ConsentPurposeId, p.ShortName })
+                .ToDictionaryAsync(p => p.ConsentPurposeId, p => p.ShortName);
+            var allowedById = allowedCounts.ToDictionary(a => a.PurposeId, a => a.Count);
+
+            // Versions of one purpose share a name, so they are added up under that name.
+            var purposeRows = totals
+                .GroupBy(t => names.TryGetValue(t.PurposeId, out var n) && !string.IsNullOrWhiteSpace(n) ? n : "Purpose")
+                .Select(g => new ConsentPurposeStatDto
+                {
+                    Name = g.Key,
+                    Total = g.Sum(t => t.Count),
+                    Allowed = g.Sum(t => allowedById.TryGetValue(t.PurposeId, out var a) ? a : 0)
+                })
+                .OrderByDescending(p => p.Total)
+                .Take(6)
+                .ToList();
+
+            var stats = new ConsentStatsDto { Total = total, Active = active, Withdrawn = withdrawn, ExpiredOrDeclined = expiredOrDeclined, Purposes = purposeRows };
+            for (var m = firstMonthStartUtc; m <= nowUtc; m = m.AddMonths(1))
+            {
+                var row = monthRows.FirstOrDefault(r => r.Year == m.Year && r.Month == m.Month);
+                stats.Months.Add(new ConsentMonthStatDto { MonthStart = m, Recorded = row?.Recorded ?? 0, StillActive = row?.StillActive ?? 0 });
+            }
+            return stats;
+        }
+
+        private IQueryable<ConsentRecord> BuildFilteredQuery(
+            Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate)
+        {
+            var query = _context.ConsentRecords
+                .AsNoTracking()
+                .Where(c => c.OrganizationId == organizationId);
 
             if (!string.IsNullOrEmpty(reference))
             {
@@ -67,10 +181,11 @@ namespace PrivacyGuard.Repositories
 
             if (toDate.HasValue)
             {
-                query = query.Where(c => c.CreatedAt <= toDate.Value.AddDays(1).AddTicks(-1));
+                var end = toDate.Value.AddDays(1).AddTicks(-1);
+                query = query.Where(c => c.CreatedAt <= end);
             }
 
-            return await query.OrderByDescending(c => c.CreatedAt).ToListAsync();
+            return query;
         }
         public async Task<IEnumerable<ConsentPurpose>> GetPurposesByOrgAsync(Guid organizationId)
         {

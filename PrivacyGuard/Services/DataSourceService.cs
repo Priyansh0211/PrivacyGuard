@@ -101,8 +101,7 @@ namespace PrivacyGuard.Services
 
                 var input = new ConnectionInput(
                     request.Host, request.Port, request.DatabaseName, request.TrustServerCertificate,
-                    request.Discovery, request.Execution, RemoveExecution: false,
-                    request.DiscoveryConnectionString, request.ExecutionConnectionString);
+                    request.Discovery, request.DiscoveryConnectionString);
 
                 await ApplyConnectionAsync(entity, connector, input, cancellationToken);
                 entity.LastHealthStatus = "PendingCheck";
@@ -146,8 +145,7 @@ namespace PrivacyGuard.Services
 
                 var input = new ConnectionInput(
                     request.Host, request.Port, request.DatabaseName, request.TrustServerCertificate,
-                    request.Discovery, request.Execution, request.RemoveExecution,
-                    request.DiscoveryConnectionString, request.ExecutionConnectionString);
+                    request.Discovery, request.DiscoveryConnectionString);
 
                 var targetChanged = await ApplyConnectionAsync(entity, connector, input, cancellationToken);
                 if (targetChanged)
@@ -203,7 +201,7 @@ namespace PrivacyGuard.Services
                     entity.Id, false, "Unsupported", $"Connection mode '{entity.ConnectionMode}' is not available yet.", now);
             }
 
-            var protectedDiscovery = entity.EncryptedDiscoveryConnStr ?? entity.EncryptedExecutionConnStr;
+            var protectedDiscovery = entity.EncryptedDiscoveryConnStr;
             if (string.IsNullOrWhiteSpace(protectedDiscovery))
             {
                 entity.LastHealthStatus = "Unconfigured";
@@ -240,29 +238,6 @@ namespace PrivacyGuard.Services
                 return new ConnectionHealthResult(entity.Id, false, "Unreachable", message, now);
             }
 
-            // Optional second test: the write login, if one is saved.
-            bool? executionHealthy = null;
-            string? executionMessage = null;
-            if (!string.IsNullOrWhiteSpace(entity.EncryptedDiscoveryConnStr)
-                && !string.IsNullOrWhiteSpace(entity.EncryptedExecutionConnStr))
-            {
-                try
-                {
-                    var execConnStr = Unprotect(entity.EncryptedExecutionConnStr);
-                    connector.Validate(execConnStr);
-                    await connector.TestAsync(execConnStr, cancellationToken);
-                    executionHealthy = true;
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-                {
-                    _logger.LogWarning(ex, "Execution login test failed for data source {DataSourceId}", entity.Id);
-                    executionHealthy = false;
-                    executionMessage = "Write login: " + (ex is ArgumentException or InvalidOperationException
-                        ? ex.Message
-                        : connector.DescribeFailure(ex));
-                }
-            }
-
             entity.LastHealthStatus = "Healthy";
             entity.LastCheckedAtUtc = now;
             entity.ServerVersion = discoveryResult.ServerVersion;
@@ -271,11 +246,9 @@ namespace PrivacyGuard.Services
 
             var warnings = new List<string>();
             if (discoveryResult.LoginCanWrite == true)
-                warnings.Add("The discovery login can change data. Ask the DBA for a read-only login.");
+                warnings.Add("This login can change data. Kavach only reads, so ask the DBA for a read-only login.");
             if (entity.TrustServerCertificate)
                 warnings.Add("The server certificate is not being verified.");
-            if (executionMessage != null)
-                warnings.Add(executionMessage);
 
             return new ConnectionHealthResult(
                 entity.Id,
@@ -285,7 +258,6 @@ namespace PrivacyGuard.Services
                 now,
                 discoveryResult.ServerVersion,
                 discoveryResult.LoginCanWrite,
-                executionHealthy,
                 warnings.Count == 0 ? null : string.Join(" ", warnings));
         }
 
@@ -297,15 +269,12 @@ namespace PrivacyGuard.Services
             string? DatabaseName,
             bool? TrustServerCertificate,
             SourceCredentialRequest? Discovery,
-            SourceCredentialRequest? Execution,
-            bool RemoveExecution,
-            string? LegacyDiscoveryConnectionString,
-            string? LegacyExecutionConnectionString);
+            string? LegacyDiscoveryConnectionString);
 
         private sealed record Credential(string Username, string Password);
 
         /// <summary>
-        /// Works out the target and both logins from the request plus whatever is already saved,
+        /// Works out the target and the read login from the request plus whatever is already saved,
         /// builds TLS-only connection strings, checks the host, encrypts them, and fills the
         /// non-secret display fields. Returns true when host, port or database changed.
         /// </summary>
@@ -316,15 +285,13 @@ namespace PrivacyGuard.Services
             CancellationToken cancellationToken)
         {
             var savedDiscovery = TryParseSaved(connector, entity.EncryptedDiscoveryConnStr);
-            var savedExecution = TryParseSaved(connector, entity.EncryptedExecutionConnStr);
 
             // Older clients may still send a full connection string; read it into parts.
             var legacyDiscovery = ParseLegacy(connector, input.LegacyDiscoveryConnectionString);
-            var legacyExecution = ParseLegacy(connector, input.LegacyExecutionConnectionString);
 
-            var host = FirstNonBlank(input.Host, legacyDiscovery?.Host, legacyExecution?.Host, entity.Host, savedDiscovery?.Host, savedExecution?.Host);
-            var database = FirstNonBlank(input.DatabaseName, legacyDiscovery?.DatabaseName, legacyExecution?.DatabaseName, entity.DatabaseName, savedDiscovery?.DatabaseName, savedExecution?.DatabaseName);
-            var port = input.Port ?? legacyDiscovery?.Port ?? legacyExecution?.Port ?? entity.Port ?? savedDiscovery?.Port ?? connector.DefaultPort;
+            var host = FirstNonBlank(input.Host, legacyDiscovery?.Host, entity.Host, savedDiscovery?.Host);
+            var database = FirstNonBlank(input.DatabaseName, legacyDiscovery?.DatabaseName, entity.DatabaseName, savedDiscovery?.DatabaseName);
+            var port = input.Port ?? legacyDiscovery?.Port ?? entity.Port ?? savedDiscovery?.Port ?? connector.DefaultPort;
             var trust = input.TrustServerCertificate ?? legacyDiscovery?.TrustServerCertificate ?? entity.TrustServerCertificate;
 
             if (string.IsNullOrWhiteSpace(host))
@@ -341,12 +308,7 @@ namespace PrivacyGuard.Services
 
             await _networkGuard.EnsureAllowedAsync(host, cancellationToken);
 
-            // Old records may only have a write login saved; it then also serves for discovery
-            // until the admin adds a separate read-only login.
-            var discovery = ResolveCredential("discovery", input.Discovery, legacyDiscovery, savedDiscovery ?? savedExecution, required: true)!;
-            var execution = input.RemoveExecution
-                ? null
-                : ResolveCredential("write", input.Execution, legacyExecution, savedExecution, required: false);
+            var discovery = ResolveCredential("discovery", input.Discovery, legacyDiscovery, savedDiscovery, required: true)!;
 
             var targetChanged =
                 !string.Equals(entity.Host, host, StringComparison.OrdinalIgnoreCase)
@@ -361,16 +323,9 @@ namespace PrivacyGuard.Services
             entity.EncryptedDiscoveryConnStr = BuildAndProtect(connector, host, port, database, trust, discovery);
             entity.DiscoveryUsername = discovery.Username;
 
-            if (execution == null)
-            {
-                entity.EncryptedExecutionConnStr = null;
-                entity.ExecutionUsername = null;
-            }
-            else
-            {
-                entity.EncryptedExecutionConnStr = BuildAndProtect(connector, host, port, database, trust, execution);
-                entity.ExecutionUsername = execution.Username;
-            }
+            // Kavach keeps no write login (an old one is removed on every save).
+            entity.EncryptedExecutionConnStr = null;
+            entity.ExecutionUsername = null;
 
             return targetChanged;
         }
@@ -473,7 +428,7 @@ namespace PrivacyGuard.Services
 
         /// <summary>One server and one login, resolved from the request or from a source that is already added.</summary>
         private sealed record ServerTarget(ISourceConnector Connector, string Host, int Port, bool Trust,
-            string Username, string Password, SourceCredentialRequest? SavedExecution);
+            string Username, string Password);
 
         public async Task<DiscoverDatabasesResponse> DiscoverDatabasesAsync(
             Guid organizationId, DiscoverDatabasesRequest request, CancellationToken cancellationToken = default)
@@ -528,7 +483,6 @@ namespace PrivacyGuard.Services
 
             var server = await ResolveServerAsync(organizationId, request.DbType, request.Host, request.Port,
                 request.TrustServerCertificate, request.Discovery, request.FromDataSourceId, cancellationToken);
-            var execution = request.Execution ?? server.SavedExecution;
 
             var results = new List<BulkCreateItemResult>();
             foreach (var item in items)
@@ -542,7 +496,7 @@ namespace PrivacyGuard.Services
                     var created = await CreateAsync(organizationId, new CreateDataSourceRequest(
                         item.OrgUnitId ?? request.OrgUnitId, name, request.DbType, ConnectorModes.DirectTls,
                         server.Host, server.Port, database, server.Trust,
-                        new SourceCredentialRequest(server.Username, server.Password), execution), cancellationToken);
+                        new SourceCredentialRequest(server.Username, server.Password)), cancellationToken);
                     results.Add(new BulkCreateItemResult(database, true, created.Id, created.SourceName, null));
                 }
                 catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
@@ -569,13 +523,11 @@ namespace PrivacyGuard.Services
                 if (source.DbType != dbType || source.ConnectionMode != ConnectorModes.DirectTls)
                     throw new ArgumentException("That data source is not a Direct DB source of this database type.");
 
-                var saved = TryParseSaved(connector, source.EncryptedDiscoveryConnStr ?? source.EncryptedExecutionConnStr)
+                var saved = TryParseSaved(connector, source.EncryptedDiscoveryConnStr)
                     ?? throw new InvalidOperationException("The saved login of that source can no longer be read. Edit it and enter the password again.");
-                var savedWrite = TryParseSaved(connector, source.EncryptedExecutionConnStr);
 
                 target = new ServerTarget(connector, saved.Host, saved.Port, source.TrustServerCertificate,
-                    saved.Username, saved.Password,
-                    savedWrite == null ? null : new SourceCredentialRequest(savedWrite.Username, savedWrite.Password));
+                    saved.Username, saved.Password);
             }
             else
             {
@@ -584,7 +536,7 @@ namespace PrivacyGuard.Services
                 if (p is < 1 or > 65535) throw new ArgumentException("Port must be between 1 and 65535.");
                 if (string.IsNullOrWhiteSpace(login?.Username) || string.IsNullOrEmpty(login.Password))
                     throw new ArgumentException("The read login (user name and password) is required.");
-                target = new ServerTarget(connector, host.Trim(), p, trust, login.Username.Trim(), login.Password, null);
+                target = new ServerTarget(connector, host.Trim(), p, trust, login.Username.Trim(), login.Password);
             }
 
             await _networkGuard.EnsureAllowedAsync(target.Host, cancellationToken);
@@ -664,7 +616,6 @@ namespace PrivacyGuard.Services
                 item.DbType,
                 item.ConnectionMode,
                 !string.IsNullOrWhiteSpace(item.EncryptedDiscoveryConnStr),
-                !string.IsNullOrWhiteSpace(item.EncryptedExecutionConnStr),
                 item.LastHealthStatus,
                 item.LastCheckedAtUtc,
                 item.CreatedAtUtc,
@@ -672,7 +623,6 @@ namespace PrivacyGuard.Services
                 item.Port,
                 item.DatabaseName,
                 item.DiscoveryUsername,
-                item.ExecutionUsername,
                 item.TrustServerCertificate,
                 item.ServerVersion,
                 item.DiscoveryLoginCanWrite,

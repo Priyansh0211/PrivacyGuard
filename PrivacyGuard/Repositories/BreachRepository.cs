@@ -21,10 +21,23 @@ namespace PrivacyGuard.Repositories
             return incident;
         }
 
+        // The incidents one employee reported, newest first (their "My reports" list).
+        public async Task<List<DataBreachIncident>> GetIncidentsReportedByAsync(Guid organizationId, Guid userId)
+        {
+            return await _context.DataBreachIncidents
+                .AsNoTracking()
+                .Include(b => b.AssignedUser)
+                .Where(b => b.OrganizationId == organizationId && b.ReportedByUserId == userId)
+                .OrderByDescending(b => b.CreatedAt)
+                .Take(100)
+                .ToListAsync();
+        }
+
         public async Task<List<DataBreachIncident>> GetAllIncidentsAsync(Guid organizationId)
         {
             // Include lagaya hai taaki Reporter aur Assigned Admin ka naam bhi fetch ho jaye
             return await _context.DataBreachIncidents
+                .AsNoTracking()
                 .Include(b => b.ReportedByUser)
                 .Include(b => b.AssignedUser)
                 .Where(b => b.OrganizationId == organizationId)

@@ -42,6 +42,14 @@ namespace PrivacyGuard.Interfaces.Services
             ComplianceJobStatus? status = null,
             CancellationToken cancellationToken = default);
 
+        Task<PagedResult<ComplianceJobResponse>> GetPageByOrganizationAsync(
+            Guid organizationId,
+            ComplianceJobStatus? status,
+            string? search,
+            int? page,
+            int? pageSize,
+            CancellationToken cancellationToken = default);
+
         Task<int> ProcessDueJobsAsync(
             string workerId,
             int batchSize = 10,

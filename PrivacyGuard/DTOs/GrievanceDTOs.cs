@@ -52,4 +52,15 @@ namespace PrivacyGuard.DTOs
         public string BreachDescription { get; set; } = string.Empty;
         public string Severity { get; set; } = "High";
     }
+
+    // Grievance totals for the tiles and the dashboard, counted by the server.
+    public class GrievanceStatsDto
+    {
+        public int Total { get; set; }
+        public int Open { get; set; }
+        public int InProgress { get; set; }
+        public int Resolved { get; set; }
+        public int Escalated { get; set; }
+        public Dictionary<string, int> ByStatus { get; set; } = new();
+    }
 }
