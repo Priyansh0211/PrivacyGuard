@@ -308,10 +308,18 @@ namespace PrivacyGuard.Data
         // High-volume ingestion (staging pipeline, webhook, on-prem agent)
         public DbSet<ProviderCredential> ProviderCredentials { get; set; }
         public DbSet<IngestionJobRecord> IngestionJobRecords { get; set; }
+        public DbSet<PolicyEvaluationLog> PolicyEvaluationLogs { get; set; }
+        public DbSet<ConsentWithdrawalDispatch> ConsentWithdrawalDispatches { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+
+            modelBuilder.Entity<ConsentWithdrawalDispatch>()
+    .HasOne(d => d.DataSource)
+    .WithMany()
+    .HasForeignKey(d => d.DataSourceId)
+    .OnDelete(DeleteBehavior.Restrict);
 
             modelBuilder.Entity<RuleAndAct>()
                 .HasIndex(r => r.OrganizationId);
@@ -589,6 +597,19 @@ namespace PrivacyGuard.Data
 
             modelBuilder.Entity<ApiBridgeRequest>()
                 .HasIndex(r => new { r.ComplianceJobStepId, r.SentAtUtc });
+            modelBuilder.Entity<PolicyEvaluationLog>()
+                .HasIndex(e => new { e.OrganizationId, e.DataPrincipalId, e.EvaluatedAtUtc });
+
+            modelBuilder.Entity<ConsentWithdrawalDispatch>()
+                .HasIndex(d => d.EventId)
+                .IsUnique();
+
+            modelBuilder.Entity<ConsentWithdrawalDispatch>()
+                .HasIndex(d => new { d.Status, d.NextAttemptAtUtc });
+
+            modelBuilder.Entity<ConsentWithdrawalDispatch>()
+                .HasIndex(d => new { d.OrganizationId, d.ConsentRecordId });
+
         }
 
         public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
