@@ -59,7 +59,9 @@
         Completed = 5,
         Failed = 6,
         Blocked = 7,
-        Cancelled = 8
+        Cancelled = 8,
+        /// <summary>Kavach has made the erasure task list; the system owners act in their own systems and confirm.</summary>
+        AwaitingAction = 9
     }
 
     public enum ComplianceStepStatus
@@ -71,7 +73,12 @@
         Failed = 4,
         Blocked = 5,
         /// <summary>API Bridge: the request was sent and the source system will report the result later.</summary>
-        WaitingForSource = 6
+        WaitingForSource = 6,
+        /// <summary>
+        /// Direct DB: Kavach found the person's data (read-only) and made a task for the system owner.
+        /// Kavach never changes the source database; the owner does the work and confirms, then Kavach re-checks.
+        /// </summary>
+        AwaitingAction = 7
     }
 
     /// <summary>What Kavach's classifier thinks a table holds.</summary>

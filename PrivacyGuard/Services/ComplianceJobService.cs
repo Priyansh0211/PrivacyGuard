@@ -14,7 +14,6 @@ namespace PrivacyGuard.Services
 {
     public class ComplianceJobService : IComplianceJobService
     {
-        private const string ConnProtectorPurpose = "Kavach.DataSource.ConnectionStrings.v1";
         private static readonly TimeSpan[] BackoffSchedule =
         {
             TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(10),
@@ -29,38 +28,35 @@ namespace PrivacyGuard.Services
         private readonly ISchemaFieldMappingRepository _mappingRepository;
         private readonly IPrincipalIdentityMapService _identityMaps;
         private readonly IDsarExportService _dsarExport;
-        private readonly IDataProtector _connProtector;
-        private readonly int _chunkSize;
-        private readonly int _commandTimeoutSeconds;
-        private readonly ConnectorNetworkGuard _networkGuard;
         private readonly IMappingVersionService _mappingVersions;
         private readonly IErasureGateService _erasureGate;
-        private readonly IErasureExecutorFactory _erasureExecutors;
+        private readonly IErasureTaskService _erasureTasks;
         private readonly ISourceConnectorFactory _connectors;
         private readonly IIdentityLinkingService _identityLinking;
         private readonly IDataPrincipalRepository _principals;
         private readonly bool _checkIdentityDuringDryRun;
 
         private readonly IApiBridgeService _apiBridge;
+        private readonly IPrivacyRequestRepository _privacyRequests;
         private readonly TimeSpan _apiBridgePoll;
 
         public ComplianceJobService(IComplianceJobRepository jobRepository,ILegalHoldService legalHoldService,
             IDataSourceRepository dataSources, ISchemaFieldMappingRepository mappingRepository, IPrincipalIdentityMapService identityMaps,
             IDsarExportService dsarExport,
-            IDataProtectionProvider dataProtectionProvider,IConfiguration configuration, ILogger<ComplianceJobService> logger,
-            ConnectorNetworkGuard networkGuard, IMappingVersionService mappingVersions, IErasureGateService erasureGate,
-            IErasureExecutorFactory erasureExecutors, ISourceConnectorFactory connectors, IIdentityLinkingService identityLinking,
-            IDataPrincipalRepository principals, IApiBridgeService apiBridge)
+            IConfiguration configuration, ILogger<ComplianceJobService> logger,
+            IMappingVersionService mappingVersions, IErasureGateService erasureGate,
+            IErasureTaskService erasureTasks, ISourceConnectorFactory connectors, IIdentityLinkingService identityLinking,
+            IDataPrincipalRepository principals, IApiBridgeService apiBridge, IPrivacyRequestRepository privacyRequests)
         {
+            _privacyRequests = privacyRequests;
             _principals = principals;
             _apiBridge = apiBridge;
             _apiBridgePoll = TimeSpan.FromMinutes(Math.Clamp(configuration.GetValue<int?>("ApiBridge:PollMinutes") ?? 15, 1, 1440));
             _identityLinking = identityLinking;
             _checkIdentityDuringDryRun = configuration.GetValue<bool?>("IdentityLinking:CheckDuringDryRun") ?? true;
-            _erasureExecutors = erasureExecutors;
+            _erasureTasks = erasureTasks;
             _connectors = connectors;
             _erasureGate = erasureGate;
-            _networkGuard = networkGuard;
             _mappingVersions = mappingVersions;
             _jobRepository = jobRepository;
             _legalHoldService = legalHoldService;
@@ -68,12 +64,9 @@ namespace PrivacyGuard.Services
             _mappingRepository = mappingRepository;
             _identityMaps = identityMaps;
             _dsarExport = dsarExport;
-            _connProtector = dataProtectionProvider.CreateProtector(ConnProtectorPurpose);
             _logger = logger;
             _maxAttempts = Math.Clamp(configuration.GetValue<int?>("ConnectorJobs:MaxAttempts") ?? 5, 1, 10);
             _leaseDuration = TimeSpan.FromMinutes(Math.Clamp(configuration.GetValue<int?>("ConnectorJobs:LeaseMinutes") ?? 10, 1, 60));
-            _chunkSize = Math.Clamp(configuration.GetValue<int?>("ConnectorJobs:ChunkSize") ?? 5000, 100, 50000);
-            _commandTimeoutSeconds = Math.Clamp(configuration.GetValue<int?>("ConnectorJobs:CommandTimeoutSeconds") ?? 120, 10, 900);
         }
 
         public async Task<ComplianceJobResponse> CreateAndDryRunAsync(Guid organizationId,CreateComplianceJobRequest request,
@@ -97,6 +90,16 @@ namespace PrivacyGuard.Services
                 var principalExists = await _principals.ExistsAsync(request.DataPrincipalId.Value, organizationId, cancellationToken);
                 if (!principalExists)
                     throw new KeyNotFoundException("DataPrincipal not found in your organization.");
+            }
+
+            // A job started for a privacy request must be for that request's person, in this organisation.
+            if (request.SourceRequestId.HasValue)
+            {
+                var source = await _privacyRequests.GetByIdAsync(request.SourceRequestId.Value, organizationId);
+                if (source == null)
+                    throw new KeyNotFoundException("Privacy request not found in your organization.");
+                if (!request.DataPrincipalId.HasValue || source.DataPrincipalId != request.DataPrincipalId.Value)
+                    throw new ArgumentException("The job must be for the same person as the privacy request.");
             }
 
             var dataSources = await _dataSources.GetAllByOrganizationAsync(organizationId, null, cancellationToken);
@@ -275,7 +278,12 @@ namespace PrivacyGuard.Services
                     },
                     eligibleColumns = eligibleMappings.Count,
                     exemptColumns = exemptCount,
-                    estimatedRows
+                    estimatedRows,
+                    note = request.JobType == ComplianceJobType.DsarExport
+                        ? "Kavach reads the person's data (read-only) for the export."
+                        : ds.DbType == DataSourceDbType.Internal
+                            ? "Kavach anonymises its own copy of the person."
+                            : "Kavach reads where the person's data is (read-only) and gives the system owner a task. Kavach does not change this database."
                 });
             }
 
@@ -385,6 +393,19 @@ namespace PrivacyGuard.Services
             return list.Select(MapToResponse).ToList();
         }
 
+        public async Task<PagedResult<ComplianceJobResponse>> GetPageByOrganizationAsync(
+            Guid organizationId,
+            ComplianceJobStatus? status,
+            string? search,
+            int? page,
+            int? pageSize,
+            CancellationToken cancellationToken = default)
+        {
+            var (p, s) = Paging.Normalize(page, pageSize, defaultPageSize: 20, maxPageSize: 100);
+            var (rows, total) = await _jobRepository.GetPageByOrganizationAsync(organizationId, status, search, p, s, cancellationToken);
+            return new PagedResult<ComplianceJobResponse> { Items = rows.Select(MapToResponse).ToList(), TotalCount = total, Page = p, PageSize = s };
+        }
+
         public async Task<int> ProcessDueJobsAsync(string workerId,int batchSize = 10,CancellationToken cancellationToken = default,Guid? organizationId = null)
         {
             int processed = 0;
@@ -429,7 +450,8 @@ namespace PrivacyGuard.Services
 
                 foreach (var step in job.Steps)
                 {
-                    if (step.Status is ComplianceStepStatus.Completed or ComplianceStepStatus.Blocked)
+                    // AwaitingAction: the owner's task is out; only "Done" on the task moves it on.
+                    if (step.Status is ComplianceStepStatus.Completed or ComplianceStepStatus.Blocked or ComplianceStepStatus.AwaitingAction)
                         continue;
 
                     // Permanent failure wale step ko baar-baar mat chalao. Admin config theek karke manual retry kare.
@@ -486,6 +508,7 @@ namespace PrivacyGuard.Services
                     // was approved since, stop and ask for a new dry run, so the DPO's latest decision
                     // (for example a new retention exemption) is never skipped.
                     List<SchemaFieldMapping> stepMappings;
+                    var keepMappings = new List<SchemaFieldMapping>();
                     int? stepMappingVersion = null;
                     if (_mappingVersions.IsApprovalRequired(ds.DbType))
                     {
@@ -514,6 +537,8 @@ namespace PrivacyGuard.Services
                         stepMappings = isDsarExport
                             ? approvedSet.Mappings
                             : approvedSet.Mappings.Where(m => !m.IsExemptFromErasure).ToList();
+                        if (!isDsarExport)
+                            keepMappings = approvedSet.Mappings.Where(m => m.IsExemptFromErasure).ToList();
 
                         // Step 6: check again right before touching the source. The schema may have changed
                         // since the dry run (a dropped column or renamed lookup key would make erasure miss data).
@@ -558,39 +583,32 @@ namespace PrivacyGuard.Services
                     }
                     else
                     {
-                        // Step 7: one executor per engine (SQL Server, MySQL, PostgreSQL).
-                        var executor = _erasureExecutors.TryGet(ds.DbType);
-                        if (executor == null || !_connectors.Supports(ds.DbType))
+                        // Kavach does not write to the organisation's database. It reads the person's values
+                        // (read-only login) and gives the system owner a task; see ErasureTaskService.
+                        if (!_connectors.Supports(ds.DbType) || ds.ConnectionMode != ConnectorModes.DirectTls)
                         {
                             await FailStepAsync(step,
-                                $"[permanent] Erasure execution for {ds.DbType} sources is not available.",
-                                cancellationToken);
-                        }
-                        else if (ds.ConnectionMode != ConnectorModes.DirectTls)
-                        {
-                            await FailStepAsync(step,
-                                $"[permanent] Erasure in connection mode '{ds.ConnectionMode}' is not available yet.",
+                                $"[permanent] Erasure tasks for {ds.DbType} sources in mode '{ds.ConnectionMode}' are not available.",
                                 cancellationToken);
                         }
                         else
                         {
-                            await ExecuteExternalErasureAsync(job, step, ds, executor, stepMappings, workerId, cancellationToken);
+                            await CreateErasureTaskAsync(job, step, ds, stepMappings, keepMappings, cancellationToken);
                         }
                     }
                 }
 
                 var (status, nextAttempt, completedAt) = DecideOutcome(job);
-                await _jobRepository.CompleteAttemptAsync(
+                var stillOurs = await _jobRepository.CompleteAttemptAsync(
                     job.Id, workerId, status, nextAttempt, completedAt, CancellationToken.None);
 
-                // Only waiting for an API Bridge source is not a failed attempt: give the attempt back.
-                if (status == ComplianceJobStatus.Queued && job.Steps.Any(s => s.Status == ComplianceStepStatus.WaitingForSource))
+                if (stillOurs)
+                    await UpdateSourceRequestAsync(job, status);
+
+                // Waiting for an API Bridge source or for a system owner is not a failed attempt: give the attempt back.
+                if ((status == ComplianceJobStatus.Queued && job.Steps.Any(s => s.Status == ComplianceStepStatus.WaitingForSource))
+                    || status == ComplianceJobStatus.AwaitingAction)
                     await _jobRepository.UndoAttemptCountAsync(job.Id, CancellationToken.None);
-            }
-            catch (LeaseLostException)
-            {
-                // Job cancel hua ya lease doosre ko mil gayi: job ki state mat chhedo
-                _logger.LogWarning("Compliance job {JobId} lost its lease during execution; stopping.", job.Id);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -616,6 +634,54 @@ namespace PrivacyGuard.Services
                 _jobRepository.ClearTracking();
             }
         }
+        // When a job started from a privacy request finishes, the request follows it:
+        // Completed -> Fulfilled, PartiallyCompleted -> PartiallyFulfilled. Other results leave the request open.
+        private async Task UpdateSourceRequestAsync(ComplianceJob job, ComplianceJobStatus status)
+        {
+            if (!job.SourceRequestId.HasValue
+                || status is not (ComplianceJobStatus.Completed or ComplianceJobStatus.PartiallyCompleted))
+                return;
+
+            try
+            {
+                // The job and its steps are already saved; start clean so nothing old is saved twice.
+                _jobRepository.ClearTracking();
+
+                var request = await _privacyRequests.GetByIdAsync(job.SourceRequestId.Value, job.OrganizationId);
+                if (request == null || request.Status is PrivacyRequestStatus.Fulfilled or PrivacyRequestStatus.Rejected
+                        or PrivacyRequestStatus.Withdrawn or PrivacyRequestStatus.Expired)
+                    return;
+
+                var what = job.JobType == ComplianceJobType.DsarExport ? "Data export" : "Erasure";
+                var now = DateTime.UtcNow;
+                string note;
+                if (status == ComplianceJobStatus.Completed)
+                {
+                    request.Status = PrivacyRequestStatus.Fulfilled;
+                    request.ResolvedAt = now;
+                    note = $"{what} completed by Kavach job {job.Id} on {now:yyyy-MM-dd HH:mm} UTC.";
+                }
+                else
+                {
+                    request.Status = PrivacyRequestStatus.PartiallyFulfilled;
+                    note = $"{what} by Kavach job {job.Id} finished for some systems only. Open the job to see which.";
+                }
+
+                request.ResolutionRemarks = string.IsNullOrWhiteSpace(request.ResolutionRemarks)
+                    ? note
+                    : request.ResolutionRemarks.TrimEnd() + Environment.NewLine + note;
+
+                _privacyRequests.Update(request);
+                await _privacyRequests.SaveChangesAsync();
+            }
+            catch (Exception ex)
+            {
+                // The job result stands; the request can still be closed by hand.
+                _logger.LogError(ex, "Compliance job {JobId} finished but its privacy request {RequestId} could not be updated.",
+                    job.Id, job.SourceRequestId);
+            }
+        }
+
         public async Task<ComplianceJobResponse?> RetryAsync(Guid jobId, Guid organizationId, CancellationToken cancellationToken = default)
         {
             var job = await _jobRepository.GetByIdAsync(jobId, organizationId, cancellationToken);
@@ -660,6 +726,12 @@ namespace PrivacyGuard.Services
             if (steps.Any(s => s.Status == ComplianceStepStatus.WaitingForSource))
             {
                 return (ComplianceJobStatus.Queued, now.Add(_apiBridgePoll), null);
+            }
+
+            // Direct DB: tasks are with the system owners. Not polled; "Done" on the last task queues the job again.
+            if (steps.Any(s => s.Status == ComplianceStepStatus.AwaitingAction))
+            {
+                return (ComplianceJobStatus.AwaitingAction, null, null);
             }
 
             // Agar saare steps complete ho chuke hain
@@ -736,93 +808,38 @@ namespace PrivacyGuard.Services
             await _jobRepository.UpdateStepAsync(step, cancellationToken);
         }
 
-        private async Task ExecuteExternalErasureAsync(ComplianceJob job,ComplianceJobStep step,DataSourceConfig ds,IErasureExecutor executor,
-            List<SchemaFieldMapping> stepMappings,string workerId,CancellationToken cancellationToken)
+        // Reads where the person's data is and hands the work to the system owner. Nothing is written to the source.
+        private async Task CreateErasureTaskAsync(ComplianceJob job, ComplianceJobStep step, DataSourceConfig ds,
+            List<SchemaFieldMapping> eraseMappings, List<SchemaFieldMapping> keepMappings, CancellationToken cancellationToken)
         {
-            if (string.IsNullOrWhiteSpace(ds.EncryptedExecutionConnStr))
+            var built = await _erasureTasks.BuildAsync(job, ds, eraseMappings, keepMappings, cancellationToken);
+            if (!built.Succeeded)
             {
-                step.Status = ComplianceStepStatus.Failed;
-                step.ErrorSanitized = "[permanent] Execution connection string is not configured.";
-                step.RetryCount += 1;
-                await _jobRepository.UpdateStepAsync(step, cancellationToken);
+                await FailStepAsync(step, (built.Permanent ? "[permanent] " : string.Empty) + built.Message, cancellationToken);
                 return;
             }
 
-            try
-            {
-                // Is source par is principal ki saari linked keys (ek se zyada ho sakti hain)
-                var lookupValues = job.DataPrincipalId.HasValue
-                    ? await _identityMaps.GetExternalKeysAsync(job.OrganizationId, job.DataPrincipalId.Value, ds.Id, cancellationToken)
-                    : new List<string>();
+            var now = DateTime.UtcNow;
+            step.MatchedRows = built.RowsFound;
+            step.AffectedRows = 0;
+            step.ManualTaskJson = ErasureTaskService.ToJson(built.Plan!);
+            step.ManualTaskCreatedAtUtc ??= now;
 
-                if (lookupValues.Count == 0)
-                {
-                    step.Status = ComplianceStepStatus.Completed;
-                    step.MatchedRows = 0;
-                    step.AffectedRows = 0;
-                    step.VerifiedZeroAfter = false; // kuch verify karne ko tha hi nahi
-                    step.ErrorSanitized = "No identity link found for this principal in this source; nothing to erase.";
-                    step.CompletedAtUtc = DateTime.UtcNow;
-                    await _jobRepository.UpdateStepAsync(step, cancellationToken);
-                    return;
-                }
-
-                var connStr = _connProtector.Unprotect(ds.EncryptedExecutionConnStr);
-                var connector = _connectors.Get(ds.DbType);
-                connector.Validate(connStr); // TLS / login policy of this engine; ArgumentException is permanent
-                await _networkGuard.EnsureAllowedAsync(connector.Parse(connStr).Host, cancellationToken);
-
-                var result = await executor.ExecuteAsync(
-                    connStr,
-                    stepMappings,
-                    lookupValues,
-                    _chunkSize,
-                    _commandTimeoutSeconds,
-                    ct => _jobRepository.TryExtendLeaseAsync(job.Id, workerId, DateTime.UtcNow.Add(_leaseDuration), ct),
-                    cancellationToken);
-
-                step.MatchedRows = result.MatchedRows;
-                step.AffectedRows = result.AffectedRows;
-                step.VerifiedZeroAfter = result.Verified;
-
-                if (result.Verified)
-                {
-                    step.Status = ComplianceStepStatus.Completed;
-                    step.ErrorSanitized = null;
-                    step.CompletedAtUtc = DateTime.UtcNow;
-                }
-                else
-                {
-                    step.Status = ComplianceStepStatus.Failed;
-                    step.RetryCount += 1;
-                    step.ErrorSanitized = "Verification failed: data is still present after execution. The job will retry.";
-                }
-
-                await _jobRepository.UpdateStepAsync(step, cancellationToken);
-            }
-            catch (LeaseLostException)
+            if (built.RowsFound == 0)
             {
-                throw; // ExecuteClaimedJobAsync isko sambhalega
+                // Nothing of this person's is in the source: nothing for the owner to do.
+                step.Status = ComplianceStepStatus.Completed;
+                step.VerifiedZeroAfter = true;
+                step.CompletedAtUtc = now;
+                step.ErrorSanitized = built.Plan!.Notes.FirstOrDefault() ?? "No rows with values to erase were found.";
             }
-            catch (PermanentErasureException ex)
+            else
             {
-                await FailStepAsync(step, "[permanent] " + ex.Message, cancellationToken);
+                step.Status = ComplianceStepStatus.AwaitingAction;
+                step.ErrorSanitized = $"Waiting for the system owner: {built.RowsFound} rows in {built.Plan!.Tables.Count} tables. Kavach does not change this database.";
             }
-            catch (ArgumentException ex)
-            {
-                // Connection string policy violation (apna hi validator, message me secret nahi)
-                await FailStepAsync(step, "[permanent] " + ex.Message, cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException && executor.Classify(ex) is { } failure)
-            {
-                _logger.LogWarning(ex, "Database error while erasing on data source {DataSourceId} for job {JobId}.", ds.Id, job.Id);
-                await FailStepAsync(step, failure.Permanent ? "[permanent] " + failure.Message : failure.Message, cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogError(ex, "Unexpected error while erasing on data source {DataSourceId} for job {JobId}.", ds.Id, job.Id);
-                await FailStepAsync(step, "Execution failed against the target database. Check connectivity and permissions.", cancellationToken);
-            }
+
+            await _jobRepository.UpdateStepAsync(step, cancellationToken);
         }
 
         private async Task RunDsarExportStepAsync(ComplianceJob job, ComplianceJobStep step, DataSourceConfig ds,
@@ -913,7 +930,9 @@ namespace PrivacyGuard.Services
                     s.ErrorSanitized,
                     s.RetryCount,
                     s.LastAttemptAtUtc,
-                    s.CompletedAtUtc)).ToList(),
+                    s.CompletedAtUtc,
+                    s.ManualTaskDoneAtUtc,
+                    s.ManualTaskNote)).ToList(),
                 job.RequestedByUserId);
         }
     }

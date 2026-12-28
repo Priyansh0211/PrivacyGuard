@@ -2,6 +2,7 @@ using PrivacyGuard.Helpers;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
@@ -21,6 +22,16 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddMemoryCache();
+
+// Big JSON lists (audit trail, consent records) go over the wire 5-10x smaller.
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.Providers.Add<BrotliCompressionProvider>();
+    options.Providers.Add<GzipCompressionProvider>();
+});
+builder.Services.Configure<BrotliCompressionProviderOptions>(o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
+builder.Services.Configure<GzipCompressionProviderOptions>(o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
 
 // 1. Register Controllers
 builder.Services.AddKavachRateLimits(builder.Configuration);
@@ -137,6 +148,8 @@ builder.Services.AddScoped<IConsentService, ConsentService>();
 
 builder.Services.AddScoped<IAdminDashboardRepository, AdminDashboardRepository>();
 builder.Services.AddScoped<IAdminDashboardService, AdminDashboardService>();
+builder.Services.AddScoped<IAlertFeedRepository, AlertFeedRepository>();
+builder.Services.AddScoped<IAlertFeedService, AlertFeedService>();
 
 builder.Services.AddScoped<IPrivacyRequestRepository, PrivacyRequestRepository>();
 builder.Services.AddScoped<IPrivacyRequestService, PrivacyRequestService>();
@@ -163,8 +176,6 @@ builder.Services.AddScoped<IGrievanceService, GrievanceService>();
 builder.Services.AddScoped<IStaffRepository, StaffRepository>();
 builder.Services.AddScoped<IStaffService, StaffService>();
 
-builder.Services.AddScoped<IBulkImportService, BulkImportService>();
-builder.Services.AddScoped<IBulkImportRepository, BulkImportRepository>();
 
 builder.Services.AddScoped<IDataPrincipalRepository, DataPrincipalRepository>();
 builder.Services.AddScoped<IDataPrincipalService, DataPrincipalService>();
@@ -211,10 +222,9 @@ builder.Services.AddSingleton<ISourceConnector, SqlServerSourceConnector>();
 builder.Services.AddSingleton<ISourceConnector, MySqlSourceConnector>();
 builder.Services.AddSingleton<ISourceConnector, PostgreSqlSourceConnector>();
 builder.Services.AddSingleton<ISourceConnectorFactory, SourceConnectorFactory>();
-builder.Services.AddSingleton<IErasureExecutor, SqlServerErasureExecutor>();
-builder.Services.AddSingleton<IErasureExecutor, MySqlErasureExecutor>();
-builder.Services.AddSingleton<IErasureExecutor, PostgreSqlErasureExecutor>();
-builder.Services.AddSingleton<IErasureExecutorFactory, ErasureExecutorFactory>();
+// Kavach never writes to an organisation's database: Direct DB erasure is a task for the system owner,
+// checked afterwards with the read-only login (ErasureTaskService).
+builder.Services.AddScoped<IErasureTaskService, ErasureTaskService>();
 builder.Services.AddSingleton<ISourceConnectionResolver, SourceConnectionResolver>();
 builder.Services.AddScoped<ITableScopeRepository, TableScopeRepository>();
 builder.Services.AddScoped<IColumnSuggestionRepository, ColumnSuggestionRepository>();
@@ -266,6 +276,7 @@ builder.Services.AddSingleton<IIngestionAuditService, IngestionAuditService>();
 builder.Services.AddSingleton<IIngestionJobService, IngestionJobService>();
 builder.Services.AddScoped<IProviderCredentialService, ProviderCredentialService>();
 builder.Services.AddScoped<IIngestionWebhookService, IngestionWebhookService>();
+builder.Services.AddScoped<ICsvIngestionService, CsvIngestionService>();
 builder.Services.AddScoped<IApiBridgeRequestRepository, ApiBridgeRequestRepository>();
 builder.Services.AddScoped<IApiBridgeClient, ApiBridgeClient>();
 builder.Services.AddScoped<IApiBridgeService, ApiBridgeService>();
@@ -334,6 +345,12 @@ app.UseSwagger();
 app.UseSwaggerUI();
 
 app.UseHttpsRedirection();
+
+// Sign-in responses carry tokens, so they are never compressed (BREACH).
+app.UseWhen(
+    context => !context.Request.Path.StartsWithSegments("/api/Auth", StringComparison.OrdinalIgnoreCase),
+    branch => branch.UseResponseCompression());
+
 app.UseRouting();
 app.UseCors("KavachCors");
 app.UseRateLimiter();
@@ -355,6 +372,8 @@ using (var scope = app.Services.CreateScope())
         PrivacyGuard.Data.DataSeeder.HashLegacyPasswords(context);
         DataSeeder.EnsureConnectorPermissions(context);
         DataSeeder.RemoveUnusedDeputyDpoRoles(context);
+        DataSeeder.RemoveBulkImportPermissions(context);
+        DataSeeder.RemoveWriteLogins(context);
         DataSeeder.EnsureConsentPublicPermissions(context);
 
     }

@@ -1,0 +1,36 @@
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using PrivacyGuard.Interfaces.Services;
+
+namespace PrivacyGuard.Controllers
+{
+    [Route("api/[controller]")]
+    [ApiController]
+    [Authorize]
+    public class AlertsController : ControllerBase
+    {
+        private readonly IAlertFeedService _alertFeedService;
+
+        public AlertsController(IAlertFeedService alertFeedService)
+        {
+            _alertFeedService = alertFeedService;
+        }
+
+        // GET /api/Alerts/admin?take=20
+        // Open grievances, open breaches, DPIAs waiting for review and people due for erasure.
+        // Each section needs its own view permission; a section the caller may not see comes back as null.
+        [HttpGet("admin")]
+        public async Task<IActionResult> GetAdminFeed([FromQuery] int take = 20, CancellationToken cancellationToken = default)
+        {
+            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
+            if (string.IsNullOrEmpty(orgIdClaim) || !Guid.TryParse(orgIdClaim, out var organizationId))
+                return Unauthorized();
+
+            var permissions = User.FindAll("Permission")
+                .Select(c => c.Value)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            return Ok(await _alertFeedService.GetAdminFeedAsync(organizationId, permissions, take, cancellationToken));
+        }
+    }
+}

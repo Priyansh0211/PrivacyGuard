@@ -89,7 +89,7 @@ namespace PrivacyGuard.Services
                                                    && (s.MatchedRows == 0 || s.VerifiedZeroAfter));
 
             var statement = isComplete
-                ? "Personal data of this data principal was erased in every listed source. Where records were found, a re-count after the change found none left."
+                ? "Personal data of this data principal was erased in every listed source. In Kavach's own records Kavach anonymised it; in the organisation's systems the system owner did it (Kavach does not change those databases), and a read-only check afterwards found none of the old values."
                 : "PARTIAL: personal data was NOT erased in every listed source. See the sources marked 'Not erased' or 'Not verified'.";
 
             var hash = ComputeHash(job);
@@ -106,8 +106,12 @@ namespace PrivacyGuard.Services
             // Erasure finds nothing to do when the person has no identity key in the source: say that, not "no records".
             ComplianceStepStatus.Completed when step.MatchedRows == 0
                                                && step.ErrorSanitized != null
-                                               && step.ErrorSanitized.Contains("No identity link", StringComparison.OrdinalIgnoreCase)
+                                               && (step.ErrorSanitized.Contains("No identity link", StringComparison.OrdinalIgnoreCase)
+                                                   || step.ErrorSanitized.Contains("no key in this system", StringComparison.OrdinalIgnoreCase))
                 => "No linked record",
+            ComplianceStepStatus.Completed when step.ManualTaskDoneAtUtc != null && step.VerifiedZeroAfter => "Erased by the system owner, checked by Kavach",
+            ComplianceStepStatus.Completed when step.ManualTaskDoneAtUtc != null => "Confirmed by the system owner (not checked)",
+            ComplianceStepStatus.AwaitingAction => "Waiting for the system owner",
             ComplianceStepStatus.Completed when step.MatchedRows == 0 => "No records found",
             ComplianceStepStatus.Completed when step.VerifiedZeroAfter => "Erased and verified",
             ComplianceStepStatus.Completed => "Not verified",

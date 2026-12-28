@@ -220,33 +220,5 @@ namespace PrivacyGuard.Controllers
                 return StatusCode(403, new { message = ex.Message });
             }
         }
-
-        // 2. POST: BULK IMPORT (CSV ya JSON Array data ke liye)
-        [HttpPost("bulk-import")]
-        [HasPermission("DataPrincipal.Manage")]
-        public async Task<IActionResult> BulkImport([FromBody] List<DataPrincipalDto> request, [FromQuery] Guid? orgUnitId = null)
-        {
-            var ctx = await GetCallerContextAsync();
-            if (!ctx.IsValid)
-                return Unauthorized(new { message = "Organization ID missing in token." });
-
-            if (request == null || request.Count == 0)
-                return BadRequest(new { message = "No data provided for import. List is empty." });
-
-            var targetRequestedUnit = orgUnitId ?? request.FirstOrDefault(r => r.OrgUnitId.HasValue)?.OrgUnitId;
-            var scopeResult = await ResolveTargetOrgUnitAsync(ctx.OrgId, ctx.CallerRole, ctx.CallerUnitId, targetRequestedUnit);
-            if (!scopeResult.IsAllowed)
-                return StatusCode(403, new { message = scopeResult.ErrorMessage });
-
-            var result = await _dataPrincipalService.BulkImportPrincipalsAsync(request, ctx.OrgId, scopeResult.TargetUnitId);
-
-            return Ok(new
-            {
-                success = true,
-                importedCount = result.SuccessCount,
-                orgUnitId = scopeResult.TargetUnitId,
-                message = result.Message
-            });
-        }
     }
 }

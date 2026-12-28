@@ -38,9 +38,18 @@ namespace PrivacyGuard.Services
         public async Task<List<BreachResponseDto>> GetAllIncidentsAsync(Guid organizationId)
         {
             var incidents = await _breachRepository.GetAllIncidentsAsync(organizationId);
-            var now = DateTime.UtcNow;
+            return incidents.Select(i => ToDto(i, DateTime.UtcNow)).ToList();
+        }
 
-            return incidents.Select(i =>
+        // What an employee sees about the incidents they reported: the server's status, not a copy in the browser.
+        public async Task<List<BreachResponseDto>> GetMyReportsAsync(Guid organizationId, Guid userId)
+        {
+            var incidents = await _breachRepository.GetIncidentsReportedByAsync(organizationId, userId);
+            return incidents.Select(i => ToDto(i, DateTime.UtcNow)).ToList();
+        }
+
+        private static BreachResponseDto ToDto(DataBreachIncident i, DateTime now)
+        {
             {
                 // Strictly DiscoveryDate se 72-hour deadline & overdue calculate karo (CreatedAt fallback nahi)
                 var deadlineUtc = i.DiscoveryDate.AddHours(72);
@@ -65,7 +74,7 @@ namespace PrivacyGuard.Services
                     CreatedAt = i.CreatedAt,
                     ClosedAt = i.ClosedAt
                 };
-            }).ToList();
+            }
         }
 
         public async Task<(bool IsSuccess, string ErrorMessage)> AssignIncidentAsync(Guid incidentId, Guid organizationId, Guid adminUserId)

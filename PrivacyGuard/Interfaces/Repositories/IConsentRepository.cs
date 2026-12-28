@@ -1,4 +1,4 @@
-using PrivacyGuard.DTOs;
+﻿using PrivacyGuard.DTOs;
 using PrivacyGuard.Models;
 using System;
 using System.Collections.Generic;
@@ -9,6 +9,8 @@ namespace PrivacyGuard.Interfaces.Repositories
     public interface IConsentRepository
     {
         Task<IEnumerable<ConsentRecord>> GetFilteredRecordsAsync(Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate);
+        Task<(List<ConsentRecord> Records, int TotalCount)> GetFilteredRecordsPageAsync(Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate, int page, int pageSize, string? search = null);
+        Task<ConsentStatsDto> GetStatsAsync(Guid organizationId, DateTime firstMonthStartUtc, DateTime nowUtc);
         Task<IEnumerable<ConsentPurpose>> GetPurposesByOrgAsync(Guid organizationId);
         Task<ConsentRecord?> GetLatestConsentByPrincipalIdAsync(Guid dataPrincipalId, Guid organizationId);
         Task<ConsentRecord> AddAsync(ConsentRecord consent);

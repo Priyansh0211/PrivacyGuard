@@ -37,6 +37,21 @@ namespace PrivacyGuard.Models
         public DateTime? LastAttemptAtUtc { get; set; }
         public DateTime? CompletedAtUtc { get; set; }
 
+        // ---- Erasure task for the system owner (Direct DB sources). Kavach does not write to the source database.
+
+        /// <summary>
+        /// What the owner must do: tables, key column, columns with the action from the approved mapping, rows found,
+        /// and keyed hashes of the values seen (no personal data), used to check the work afterwards.
+        /// </summary>
+        public string? ManualTaskJson { get; set; }
+
+        public DateTime? ManualTaskCreatedAtUtc { get; set; }
+        public Guid? ManualTaskDoneByUserId { get; set; }
+        public DateTime? ManualTaskDoneAtUtc { get; set; }
+
+        [MaxLength(1000)]
+        public string? ManualTaskNote { get; set; }
+
         [ForeignKey(nameof(ComplianceJobId))]
         public ComplianceJob? ComplianceJob { get; set; }
 

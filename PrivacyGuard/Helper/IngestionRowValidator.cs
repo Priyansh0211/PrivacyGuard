@@ -11,6 +11,22 @@ namespace PrivacyGuard.Helpers
         private static readonly string[] AllowedClasses = { "adult", "child", "person_with_disability" };
         private static readonly string[] AllowedLocales = { "mr-IN", "en-IN", "hi-IN" };
 
+        // Indian records write dates day first (15/08/2004, 15-08-2004, 15.08.2004). These are tried before the
+        // general parser, which would read 05/10/2004 as 10 May (US order) and reject 15/08/2004.
+        private static readonly string[] DateFormats =
+        {
+            "yyyy-MM-dd", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-ddTHH:mm:ss", "yyyy/MM/dd",
+            "dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy", "d-M-yyyy", "dd.MM.yyyy", "d.M.yyyy",
+            "dd-MMM-yyyy", "d-MMM-yyyy", "dd MMM yyyy", "d MMM yyyy", "dd/MM/yy", "d/M/yy", "dd-MM-yy"
+        };
+
+        public static bool TryParseDate(string text, out DateTime date)
+        {
+            if (DateTime.TryParseExact(text, DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out date))
+                return true;
+            return DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
+        }
+
         private static string? Clean(string? value)
         {
             if (value == null) return null;
@@ -81,7 +97,7 @@ namespace PrivacyGuard.Helpers
             DateTime? dob = null;
             if (dobRaw != null)
             {
-                if (!DateTime.TryParse(dobRaw, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+                if (!TryParseDate(dobRaw, out var parsed)
                     || parsed.Year < 1900 || parsed.Date > DateTime.UtcNow.Date)
                 {
                     error = "Invalid Date of Birth.";

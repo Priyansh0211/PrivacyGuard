@@ -1,5 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using PrivacyGuard.Data;
+using PrivacyGuard.DTOs;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Models;
 using System.Data;
@@ -27,6 +28,18 @@ namespace PrivacyGuard.Repositories
                 .FirstOrDefaultAsync(
                     j => j.Id == id && j.OrganizationId == organizationId,
                     cancellationToken);
+        }
+
+        public async Task<List<ComplianceJob>> GetBySourceRequestAsync(
+            Guid sourceRequestId,
+            Guid organizationId,
+            CancellationToken cancellationToken = default)
+        {
+            return await _context.ComplianceJobs
+                .AsNoTracking()
+                .Where(j => j.OrganizationId == organizationId && j.SourceRequestId == sourceRequestId)
+                .OrderByDescending(j => j.CreatedAtUtc)
+                .ToListAsync(cancellationToken);
         }
 
         public async Task<ComplianceJob?> GetByIdempotencyKeyAsync(
@@ -60,6 +73,42 @@ namespace PrivacyGuard.Repositories
             return await query
                 .OrderByDescending(j => j.CreatedAtUtc)
                 .ToListAsync(cancellationToken);
+        }
+
+        public async Task<(List<ComplianceJob> Rows, int TotalCount)> GetPageByOrganizationAsync(
+            Guid organizationId,
+            ComplianceJobStatus? status,
+            string? search,
+            int page,
+            int pageSize,
+            CancellationToken cancellationToken = default)
+        {
+            var query = _context.ComplianceJobs.AsNoTracking().Where(j => j.OrganizationId == organizationId);
+
+            if (status.HasValue)
+                query = query.Where(j => j.Status == status.Value);
+
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var text = search.Trim();
+                if (Guid.TryParse(text, out var id))
+                    query = query.Where(j => j.Id == id || j.DataPrincipalId == id);
+                else
+                    query = query.Where(j => _context.DataPrincipals.Any(dp =>
+                        dp.DataPrincipalId == j.DataPrincipalId &&
+                        (dp.ReferenceId.Contains(text) || (dp.FullName != null && dp.FullName.Contains(text)))));
+            }
+
+            var total = await query.CountAsync(cancellationToken);
+            var rows = await query
+                .OrderByDescending(j => j.CreatedAtUtc)
+                .ThenByDescending(j => j.Id)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .Include(j => j.Steps)
+                .AsSplitQuery()
+                .ToListAsync(cancellationToken);
+            return (rows, total);
         }
 
         public async Task<ComplianceJob?> ClaimNextJobAsync(string workerId,TimeSpan leaseDuration,DateTime nowUtc,Guid? organizationId = null,
@@ -165,6 +214,65 @@ namespace PrivacyGuard.Repositories
             await _context.SaveChangesAsync(cancellationToken);
             return entity;
         }
+        public Task<ComplianceJobStep?> GetStepWithJobAsync(Guid stepId, Guid organizationId, CancellationToken cancellationToken = default) =>
+            _context.ComplianceJobSteps
+                .Include(s => s.ComplianceJob)
+                .Include(s => s.DataSource)
+                .FirstOrDefaultAsync(s => s.Id == stepId && s.OrganizationId == organizationId, cancellationToken);
+
+        public async Task<(List<ErasureTaskListItem> Rows, int TotalCount)> GetErasureTasksPageAsync(
+            Guid organizationId, bool openOnly, int page, int pageSize, CancellationToken cancellationToken = default, Guid? stepId = null)
+        {
+            var steps = _context.ComplianceJobSteps.AsNoTracking()
+                .Where(s => s.OrganizationId == organizationId && s.ManualTaskCreatedAtUtc != null);
+            if (stepId.HasValue)
+                steps = steps.Where(s => s.Id == stepId.Value);
+            if (openOnly)
+                steps = steps.Where(s => s.Status == ComplianceStepStatus.AwaitingAction);
+
+            var total = await steps.CountAsync(cancellationToken);
+
+            var rows = await (
+                    from s in steps
+                    join j in _context.ComplianceJobs on s.ComplianceJobId equals j.Id
+                    join dp in _context.DataPrincipals on j.DataPrincipalId equals dp.DataPrincipalId into dpj
+                    from dp in dpj.DefaultIfEmpty()
+                    join pr in _context.PrivacyRequests on j.SourceRequestId equals pr.RequestId into prj
+                    from pr in prj.DefaultIfEmpty()
+                    orderby s.ManualTaskCreatedAtUtc descending, s.Id descending
+                    select new
+                    {
+                        s.Id, s.ComplianceJobId, j.JobType, j.DataPrincipalId,
+                        PrincipalReference = dp != null ? dp.ReferenceId : null,
+                        PrincipalName = dp != null ? dp.FullName : null,
+                        j.SourceRequestId,
+                        RequestReference = pr != null ? pr.ReferenceId : null,
+                        Due = pr != null ? (DateTime?)pr.TargetResolutionDate : null,
+                        s.DataSourceId,
+                        SourceName = s.DataSource != null ? s.DataSource.SourceName : null,
+                        s.Status, s.MatchedRows, s.ManualTaskCreatedAtUtc, s.ManualTaskDoneAtUtc, s.ManualTaskNote
+                    })
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .ToListAsync(cancellationToken);
+
+            return (rows.Select(r => new ErasureTaskListItem(
+                r.Id, r.ComplianceJobId, r.JobType.ToString(), r.DataPrincipalId, r.PrincipalReference, r.PrincipalName,
+                r.SourceRequestId, r.RequestReference, r.Due, r.DataSourceId, r.SourceName, r.Status.ToString(),
+                r.MatchedRows, r.ManualTaskCreatedAtUtc, r.ManualTaskDoneAtUtc, r.ManualTaskNote)).ToList(), total);
+        }
+
+        public Task<int> CountOpenErasureTasksAsync(Guid organizationId, CancellationToken cancellationToken = default) =>
+            _context.ComplianceJobSteps.AsNoTracking()
+                .CountAsync(s => s.OrganizationId == organizationId && s.Status == ComplianceStepStatus.AwaitingAction, cancellationToken);
+
+        public Task RequeueAfterManualTaskAsync(Guid jobId, Guid organizationId, CancellationToken cancellationToken = default) =>
+            _context.ComplianceJobs
+                .Where(j => j.Id == jobId && j.OrganizationId == organizationId && j.Status == ComplianceJobStatus.AwaitingAction)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(j => j.Status, ComplianceJobStatus.Queued)
+                    .SetProperty(j => j.NextAttemptAtUtc, DateTime.UtcNow), cancellationToken);
+
         public async Task<ComplianceJobStep> UpdateStepAsync(ComplianceJobStep step,CancellationToken cancellationToken = default)
         {
             _context.ComplianceJobSteps.Update(step);

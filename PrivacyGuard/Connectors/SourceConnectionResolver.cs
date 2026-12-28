@@ -37,7 +37,7 @@ namespace PrivacyGuard.Connectors
             if (dataSource.ConnectionMode != ConnectorModes.DirectTls)
                 throw new InvalidOperationException($"Connection mode '{dataSource.ConnectionMode}' is not available yet.");
 
-            var protectedConn = dataSource.EncryptedDiscoveryConnStr ?? dataSource.EncryptedExecutionConnStr;
+            var protectedConn = dataSource.EncryptedDiscoveryConnStr;
             if (string.IsNullOrWhiteSpace(protectedConn))
                 throw new InvalidOperationException("No read-only login is saved for this data source.");
 

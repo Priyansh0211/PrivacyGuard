@@ -5,6 +5,7 @@ namespace PrivacyGuard.Models
     {
         public const string DirectDb = "DirectDb";
         public const string Webhook = "Webhook";
+        public const string CsvUpload = "CsvUpload";
     }
 
     /// <summary>Ingestion job ki haalat (staging database mein text ke roop mein save hoti hai).</summary>

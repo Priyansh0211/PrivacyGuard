@@ -1,4 +1,5 @@
-﻿using PrivacyGuard.Models;
+﻿using PrivacyGuard.DTOs;
+using PrivacyGuard.Models;
 
 namespace PrivacyGuard.Interfaces.Repositories
 {
@@ -6,6 +7,12 @@ namespace PrivacyGuard.Interfaces.Repositories
     {
         Task<ComplianceJob?> GetByIdAsync(
             Guid id,
+            Guid organizationId,
+            CancellationToken cancellationToken = default);
+
+        // Jobs started from one privacy request (no steps), newest first.
+        Task<List<ComplianceJob>> GetBySourceRequestAsync(
+            Guid sourceRequestId,
             Guid organizationId,
             CancellationToken cancellationToken = default);
 
@@ -17,6 +24,15 @@ namespace PrivacyGuard.Interfaces.Repositories
         Task<List<ComplianceJob>> GetByOrganizationAsync(
             Guid organizationId,
             ComplianceJobStatus? status = null,
+            CancellationToken cancellationToken = default);
+
+        // One page, newest first. search: a job id / person id, or text in the person's reference or name.
+        Task<(List<ComplianceJob> Rows, int TotalCount)> GetPageByOrganizationAsync(
+            Guid organizationId,
+            ComplianceJobStatus? status,
+            string? search,
+            int page,
+            int pageSize,
             CancellationToken cancellationToken = default);
 
         // Atomic claim: sirf ek job, UPDLOCK/READPAST ke saath. Expire hua Running lease bhi wapas uthta hai.
@@ -56,6 +72,19 @@ namespace PrivacyGuard.Interfaces.Repositories
         Task<ComplianceJob> UpdateAsync(
             ComplianceJob entity,
             CancellationToken cancellationToken = default);
+
+        // ---- Erasure tasks (Direct DB steps waiting for the system owner)
+
+        /// <summary>One step with its job and data source, tracked so it can be updated.</summary>
+        Task<ComplianceJobStep?> GetStepWithJobAsync(Guid stepId, Guid organizationId, CancellationToken cancellationToken = default);
+
+        Task<(List<ErasureTaskListItem> Rows, int TotalCount)> GetErasureTasksPageAsync(
+            Guid organizationId, bool openOnly, int page, int pageSize, CancellationToken cancellationToken = default, Guid? stepId = null);
+
+        Task<int> CountOpenErasureTasksAsync(Guid organizationId, CancellationToken cancellationToken = default);
+
+        /// <summary>A job waiting for owners goes back to the queue, so the worker finishes it (status, request, certificate).</summary>
+        Task RequeueAfterManualTaskAsync(Guid jobId, Guid organizationId, CancellationToken cancellationToken = default);
 
         Task<ComplianceJobStep> UpdateStepAsync(
             ComplianceJobStep step,

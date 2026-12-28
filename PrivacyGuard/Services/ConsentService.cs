@@ -1,4 +1,5 @@
 ﻿using PrivacyGuard.DTOs;
+using PrivacyGuard.Helpers;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
@@ -28,6 +29,21 @@ namespace PrivacyGuard.Services
         {
             var records = await _repository.GetFilteredRecordsAsync(organizationId, reference, status, purpose, channel, fromDate, toDate);
             return records.Select(c => MapToConsentArtifact(c));
+        }
+
+        public async Task<PagedResult<object>> GetFilteredRecordsPageAsync(Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate, int? page, int? pageSize, string? search = null)
+        {
+            var (p, s) = Paging.Normalize(page, pageSize, defaultPageSize: 25, maxPageSize: 500);
+            var (records, total) = await _repository.GetFilteredRecordsPageAsync(organizationId, reference, status, purpose, channel, fromDate, toDate, p, s, search);
+            return new PagedResult<object> { Items = records.Select(MapToConsentArtifact).ToList(), TotalCount = total, Page = p, PageSize = s };
+        }
+
+        public Task<ConsentStatsDto> GetStatsAsync(Guid organizationId, int months)
+        {
+            var now = DateTime.UtcNow;
+            var count = Math.Clamp(months, 1, 24);
+            var first = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(-(count - 1));
+            return _repository.GetStatsAsync(organizationId, first, now);
         }
 
         public async Task<IEnumerable<ConsentPurpose>> GetPurposesAsync(Guid organizationId)
