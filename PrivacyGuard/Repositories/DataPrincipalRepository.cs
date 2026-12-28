@@ -130,7 +130,7 @@ namespace PrivacyGuard.Repositories
         public async Task<(List<DataPrincipal> Principals, int TotalCount)> GetPaginatedDataPrincipalsAsync(
         Guid organizationId, string search, string classType, int page, int pageSize, HashSet<Guid>? allowedUnitIds = null)
         {
-            var query = _context.DataPrincipals.AsQueryable()
+            var query = _context.DataPrincipals.AsNoTracking()
                                 .Where(dp => dp.OrganizationId == organizationId && dp.AnonymizedAt == null);
 
             if (allowedUnitIds != null)
@@ -141,17 +141,18 @@ namespace PrivacyGuard.Repositories
             // Filters apply karna
             if (!string.IsNullOrEmpty(classType))
             {
-                query = query.Where(dp => dp.Class.ToLower() == classType.ToLower());
+                // SQL Server compares text case-insensitively already; ToLower() on a column stops index use.
+                query = query.Where(dp => dp.Class == classType);
             }
 
             if (!string.IsNullOrEmpty(search))
             {
-                search = search.ToLower();
+                search = search.Trim();
                 query = query.Where(dp =>
-                    (dp.FullName != null && dp.FullName.ToLower().Contains(search)) ||
-                    (dp.Email != null && dp.Email.ToLower().Contains(search)) ||
+                    (dp.FullName != null && dp.FullName.Contains(search)) ||
+                    (dp.Email != null && dp.Email.Contains(search)) ||
                     (dp.Mobile != null && dp.Mobile.Contains(search)) ||
-                    dp.ReferenceId.ToLower().Contains(search)
+                    dp.ReferenceId.Contains(search)
                 );
             }
 
@@ -159,6 +160,7 @@ namespace PrivacyGuard.Repositories
 
             var principals = await query
                 .OrderByDescending(dp => dp.CreatedAt)
+                .ThenByDescending(dp => dp.DataPrincipalId)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .ToListAsync();
@@ -193,16 +195,6 @@ namespace PrivacyGuard.Repositories
                 .Where(r => r.OrganizationId == organizationId && r.Name == "DataPrincipal")
                 .Select(r => (Guid?)r.Id)
                 .FirstOrDefaultAsync();
-        }
-
-        // ==========================================
-        // BULK IMPORT (CSV / EXCEL DATA KE LIYE)
-        // ==========================================
-        public async Task AddBulkDataPrincipalsAsync(List<DataPrincipal> dataPrincipals)
-        {
-            // AddRangeAsync 1000s of records ko ek sath batch banakar DB mein bhejta hai
-            await _context.DataPrincipals.AddRangeAsync(dataPrincipals);
-            await _context.SaveChangesAsync();
         }
     }
 }

@@ -18,7 +18,9 @@ namespace PrivacyGuard.Services
 
         public async Task<(bool IsSuccess, string ErrorMessage)> AddEmployeeAsync(CreateUserDto request, Guid organizationId, Guid callerUserId, string? callerRole, Guid callerUnitId)
         {
-            bool emailExists = await _userRepository.CheckEmailExistsAsync(request.Email);
+            var email = (request.Email ?? string.Empty).Trim();
+            bool emailExists = await _userRepository.CheckEmailExistsAsync(email)
+                || await _userRepository.DataPrincipalEmailExistsAsync(email);
             if (emailExists)
             {
                 return (false, "This email is already registered.");
@@ -70,7 +72,7 @@ namespace PrivacyGuard.Services
             {
                 OrganizationId = organizationId,
                 FullName = request.FullName,
-                Email = request.Email,
+                Email = email,
                 PhoneNumber = request.PhoneNumber,
                 PasswordHash = PasswordHelper.Hash(request.Password),
                 ReferenceId = PrivacyHelper.GenerateUserReferenceId(),
@@ -89,7 +91,6 @@ namespace PrivacyGuard.Services
         public async Task<List<UserResponseDto>> GetOrganizationEmployeesAsync(Guid organizationId, string? callerRole, Guid callerUnitId)
         {
             var users = await _userRepository.GetUsersByOrganizationIdAsync(organizationId);
-            var dataPrincipals = await _userRepository.GetDataPrincipalsByOrganizationIdAsync(organizationId);
 
             // Branch scoping: scoped caller ko sirf apni branch ke log
             var allowedUnits = await _scope.GetAllowedUnitIdsAsync(organizationId, callerRole, callerUnitId);
@@ -97,9 +98,6 @@ namespace PrivacyGuard.Services
             {
                 users = users
                     .Where(u => u.OrgUnitId.HasValue && allowedUnits.Contains(u.OrgUnitId.Value))
-                    .ToList();
-                dataPrincipals = dataPrincipals
-                    .Where(dp => dp.OrgUnitId.HasValue && allowedUnits.Contains(dp.OrgUnitId.Value))
                     .ToList();
             }
             var userList = users.Select(u => new UserResponseDto
@@ -119,18 +117,7 @@ namespace PrivacyGuard.Services
                 CreatedAt = u.CreatedAt
             }).ToList();
 
-            userList.AddRange(dataPrincipals.Select(dp => new UserResponseDto
-            {
-                UserId = dp.DataPrincipalId,
-                ReferenceId = dp.ReferenceId,
-                FullName = dp.FullName ?? dp.DisplayName ?? dp.ReferenceId,
-                Email = dp.Email ?? string.Empty,
-                PhoneNumber = dp.Mobile ?? string.Empty,
-                Role = "DataPrincipal",
-                IsActive = dp.IsActive,
-                OrgUnitId = dp.OrgUnitId,
-                CreatedAt = dp.CreatedAt
-            }));
+            // Staff only. Data principals (students, alumni) are listed by /api/dataprincipal.
 
             return userList;
         }

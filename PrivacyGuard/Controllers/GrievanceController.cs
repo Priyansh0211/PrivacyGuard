@@ -76,13 +76,33 @@ namespace PrivacyGuard.Controllers
         // 3. Get ALL (For DPO/Admin)
         [HttpGet("all")]
         [HasPermission("Grievances.View")]
-        public async Task<IActionResult> GetAllGrievances()
+        public async Task<IActionResult> GetAllGrievances(
+            [FromQuery] int? page,
+            [FromQuery] int? pageSize,
+            [FromQuery] string? search,
+            [FromQuery] string? status,
+            [FromQuery] string? severity)
         {
             var claims = GetUserClaims();
             if (!claims.isValid) return Unauthorized();
 
+            // With ?page= one page comes back: { items, totalCount, page, pageSize, totalPages }.
+            if (page.HasValue)
+                return Ok(await _grievanceService.GetGrievancesPageAsync(claims.orgId, search, status, severity, page, pageSize));
+
             var grievances = await _grievanceService.GetAllGrievancesAsync(claims.orgId);
             return Ok(grievances);
+        }
+
+        // Totals for the tiles and the dashboard: { total, open, inProgress, resolved, escalated, byStatus }.
+        [HttpGet("stats")]
+        [HasPermission("Grievances.View")]
+        public async Task<IActionResult> GetGrievanceStats()
+        {
+            var claims = GetUserClaims();
+            if (!claims.isValid) return Unauthorized();
+
+            return Ok(await _grievanceService.GetStatsAsync(claims.orgId));
         }
 
         // 🚨 4. Get MY Tickets (For Data Principal)

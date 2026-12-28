@@ -20,6 +20,15 @@ namespace PrivacyGuard.Repositories
             return await _context.Users.AnyAsync(u => u.Email == email);
         }
 
+        // Sign-in looks up staff first, then data principals by email (any organisation), so a staff
+        // account must not reuse the email of a person who can sign in as a data principal.
+        public async Task<bool> DataPrincipalEmailExistsAsync(string email)
+        {
+            return await _context.DataPrincipals
+                .AsNoTracking()
+                .AnyAsync(dp => dp.Email == email && dp.AnonymizedAt == null);
+        }
+
         public async Task<User> CreateUserAsync(User user)
         {
             _context.Users.Add(user);
@@ -36,13 +45,6 @@ namespace PrivacyGuard.Repositories
                  .Where(u => u.OrganizationId == organizationId
                              && (u.UserRole == null || u.UserRole.Name != "DataPrincipal"))
                  .ToListAsync();
-        }
-        public async Task<List<DataPrincipal>> GetDataPrincipalsByOrganizationIdAsync(Guid organizationId)
-        {
-            return await _context.DataPrincipals
-                .AsNoTracking()
-                .Where(dp => dp.OrganizationId == organizationId && dp.AnonymizedAt == null)
-                .ToListAsync();
         }
         public async Task<User?> GetUserByIdAndOrgAsync(Guid userId, Guid organizationId)
         {

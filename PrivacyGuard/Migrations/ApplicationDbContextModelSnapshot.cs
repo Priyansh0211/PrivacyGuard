@@ -138,84 +138,6 @@ namespace PrivacyGuard.Migrations
                     b.ToTable("AuditLogs");
                 });
 
-            modelBuilder.Entity("PrivacyGuard.Models.BulkImportBatch", b =>
-                {
-                    b.Property<Guid>("BatchId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTime?>("CompletedAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<int>("FailedRows")
-                        .HasColumnType("int");
-
-                    b.Property<string>("FileName")
-                        .IsRequired()
-                        .HasMaxLength(255)
-                        .HasColumnType("nvarchar(255)");
-
-                    b.Property<string>("ImportType")
-                        .IsRequired()
-                        .HasMaxLength(50)
-                        .HasColumnType("nvarchar(50)");
-
-                    b.Property<Guid>("OrganizationId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<int>("ProcessedRows")
-                        .HasColumnType("int");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(50)
-                        .HasColumnType("nvarchar(50)");
-
-                    b.Property<int>("TotalRows")
-                        .HasColumnType("int");
-
-                    b.Property<Guid>("UploadedByUserId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.HasKey("BatchId");
-
-                    b.ToTable("BulkImportBatches");
-                });
-
-            modelBuilder.Entity("PrivacyGuard.Models.BulkImportRow", b =>
-                {
-                    b.Property<Guid>("RowId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<Guid>("BatchId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("ErrorMessage")
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<string>("RawData")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<int>("RowNumber")
-                        .HasColumnType("int");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("nvarchar(20)");
-
-                    b.HasKey("RowId");
-
-                    b.HasIndex("BatchId");
-
-                    b.ToTable("BulkImportRows");
-                });
-
             modelBuilder.Entity("PrivacyGuard.Models.Campaign", b =>
                 {
                     b.Property<Guid>("CampaignId")
@@ -558,6 +480,12 @@ namespace PrivacyGuard.Migrations
                     b.HasIndex("IdempotencyKey")
                         .IsUnique();
 
+                    b.HasIndex("OrganizationId", "CreatedAtUtc")
+                        .HasDatabaseName("IX_ComplianceJobs_Org_CreatedAt");
+
+                    b.HasIndex("OrganizationId", "SourceRequestId")
+                        .HasDatabaseName("IX_ComplianceJobs_Org_SourceRequest");
+
                     b.HasIndex("Status", "NextAttemptAtUtc", "LockedUntilUtc");
 
                     b.ToTable("ComplianceJobs");
@@ -590,6 +518,22 @@ namespace PrivacyGuard.Migrations
 
                     b.Property<DateTime?>("LastAttemptAtUtc")
                         .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("ManualTaskCreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("ManualTaskDoneAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ManualTaskDoneByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ManualTaskJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ManualTaskNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<Guid?>("MappingVersionId")
                         .HasColumnType("uniqueidentifier");
@@ -649,31 +593,6 @@ namespace PrivacyGuard.Migrations
                     b.HasIndex("ConsentRecordId");
 
                     b.ToTable("ConsentDetails");
-                });
-
-            modelBuilder.Entity("PrivacyGuard.Models.ConsentNoticeTemplate", b =>
-                {
-                    b.Property<Guid>("ConsentNoticeTemplateId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("Content")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<Guid>("OrganizationId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("Version")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
-
-                    b.HasKey("ConsentNoticeTemplateId");
-
-                    b.ToTable("ConsentNoticeTemplates");
                 });
 
             modelBuilder.Entity("PrivacyGuard.Models.ConsentPurpose", b =>
@@ -820,6 +739,9 @@ namespace PrivacyGuard.Migrations
 
                     b.HasIndex("DataPrincipalId");
 
+                    b.HasIndex("OrganizationId", "CreatedAt")
+                        .HasDatabaseName("IX_ConsentRecords_Org_CreatedAt");
+
                     b.ToTable("ConsentRecords");
                 });
 
@@ -882,6 +804,9 @@ namespace PrivacyGuard.Migrations
                     b.HasIndex("ReportedByUserId");
 
                     b.HasIndex("SourceGrievanceId");
+
+                    b.HasIndex("OrganizationId", "CreatedAt")
+                        .HasDatabaseName("IX_DataBreachIncidents_Org_CreatedAt");
 
                     b.ToTable("DataBreachIncidents");
                 });
@@ -1068,11 +993,17 @@ namespace PrivacyGuard.Migrations
 
                     b.HasIndex("RoleId");
 
+                    b.HasIndex("OrganizationId", "CreatedAt")
+                        .HasDatabaseName("IX_DataPrincipals_Org_CreatedAt");
+
                     b.HasIndex("OrganizationId", "Email")
                         .HasDatabaseName("IX_DataPrincipals_Org_Email");
 
                     b.HasIndex("OrganizationId", "Mobile")
                         .HasDatabaseName("IX_DataPrincipals_Org_Mobile");
+
+                    b.HasIndex("OrganizationId", "ReferenceId")
+                        .HasDatabaseName("IX_DataPrincipals_Org_ReferenceId");
 
                     b.ToTable("DataPrincipals");
                 });
@@ -1393,6 +1324,9 @@ namespace PrivacyGuard.Migrations
                     b.HasIndex("AssignedToId");
 
                     b.HasIndex("DataPrincipalId");
+
+                    b.HasIndex("OrganizationId", "CreatedAt")
+                        .HasDatabaseName("IX_Grievances_Org_CreatedAt");
 
                     b.ToTable("Grievances");
                 });
@@ -1944,6 +1878,11 @@ namespace PrivacyGuard.Migrations
 
                     b.HasIndex("DataPrincipalId");
 
+                    b.HasIndex("Kind", "Value")
+                        .HasDatabaseName("IX_PrincipalIdentifiers_Kind_Value");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("Kind", "Value"), new[] { "DataPrincipalId" });
+
                     b.ToTable("PrincipalIdentifiers");
                 });
 
@@ -2037,6 +1976,9 @@ namespace PrivacyGuard.Migrations
                     b.HasKey("RequestId");
 
                     b.HasIndex("DataPrincipalId");
+
+                    b.HasIndex("OrganizationId", "CreatedAt")
+                        .HasDatabaseName("IX_PrivacyRequests_Org_CreatedAt");
 
                     b.ToTable("PrivacyRequests");
                 });
@@ -2677,17 +2619,6 @@ namespace PrivacyGuard.Migrations
                     b.ToTable("Users");
                 });
 
-            modelBuilder.Entity("PrivacyGuard.Models.BulkImportRow", b =>
-                {
-                    b.HasOne("PrivacyGuard.Models.BulkImportBatch", "Batch")
-                        .WithMany("Rows")
-                        .HasForeignKey("BatchId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.Navigation("Batch");
-                });
-
             modelBuilder.Entity("PrivacyGuard.Models.Campaign", b =>
                 {
                     b.HasOne("PrivacyGuard.Models.DataInventory", "DataInventory")
@@ -3111,11 +3042,6 @@ namespace PrivacyGuard.Migrations
                     b.Navigation("Organization");
 
                     b.Navigation("UserRole");
-                });
-
-            modelBuilder.Entity("PrivacyGuard.Models.BulkImportBatch", b =>
-                {
-                    b.Navigation("Rows");
                 });
 
             modelBuilder.Entity("PrivacyGuard.Models.CampaignAudienceGroup", b =>

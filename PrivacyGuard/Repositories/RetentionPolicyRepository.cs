@@ -187,11 +187,27 @@ namespace PrivacyGuard.Repositories
                 return new List<ErasureQueueDto>();
 
             var now = DateTime.UtcNow;
+            var windowEnd = now.AddDays(UpcomingWindowDays);
+
+            // A person is due when (base date + days) <= windowEnd for some policy. The base date is CreatedAt or
+            // UpdatedAt, so only the shortest period of each kind matters. Filtering in SQL means only people that
+            // are actually due are loaded, not the whole table.
+            static DateTime Limit(DateTime end, IEnumerable<int> days) =>
+                days.Any() ? end.AddDays(-days.Min()) : DateTime.MinValue;
+
+            var createdLimit = Limit(windowEnd, activePolicies
+                .Where(p => !string.Equals(p.TriggerEvent, "LastActivity", StringComparison.OrdinalIgnoreCase))
+                .Select(p => p.RetentionPeriodInDays));
+            var activityLimit = Limit(windowEnd, activePolicies
+                .Where(p => string.Equals(p.TriggerEvent, "LastActivity", StringComparison.OrdinalIgnoreCase))
+                .Select(p => p.RetentionPeriodInDays));
 
             var principals = await _context.DataPrincipals
+                .AsNoTracking()
                 .Where(dp => dp.OrganizationId == organizationId
                              && dp.AnonymizedAt == null
-                             && !dp.IsOnLegalHold)
+                             && !dp.IsOnLegalHold
+                             && (dp.CreatedAt <= createdLimit || dp.UpdatedAt <= activityLimit))
                 .Select(dp => new
                 {
                     dp.DataPrincipalId,
@@ -222,7 +238,7 @@ namespace PrivacyGuard.Repositories
 
                 if (matchedPolicy == null) continue;
 
-                if (earliestDueDate <= now.AddDays(UpcomingWindowDays))
+                if (earliestDueDate <= windowEnd)
                 {
                     result.Add(new ErasureQueueDto
                     {

@@ -62,7 +62,7 @@ namespace PrivacyGuard.Services
             if (!_connectors.Supports(ds.DbType))
                 throw new InvalidOperationException($"Schema discovery is not available for '{ds.DbType}' sources.");
 
-            var protectedConn = ds.EncryptedDiscoveryConnStr ?? ds.EncryptedExecutionConnStr;
+            var protectedConn = ds.EncryptedDiscoveryConnStr;
             if (string.IsNullOrWhiteSpace(protectedConn))
                 throw new InvalidOperationException("No discovery login is saved for this data source.");
 

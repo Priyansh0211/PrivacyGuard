@@ -67,10 +67,19 @@ namespace PrivacyGuard.Controllers
 
         [HttpGet]
         [HasPermission("ComplianceJob.View")]
-        public async Task<IActionResult> GetAll([FromQuery] ComplianceJobStatus? status, CancellationToken ct)
+        public async Task<IActionResult> GetAll(
+            [FromQuery] ComplianceJobStatus? status,
+            [FromQuery] int? page,
+            [FromQuery] int? pageSize,
+            [FromQuery] string? search,
+            CancellationToken ct)
         {
             if (!TryGetContext(out var orgId, out _))
                 return BadRequest(new { message = "OrganizationId claim missing in token." });
+
+            // With ?page= one page comes back: { items, totalCount, page, pageSize, totalPages }.
+            if (page.HasValue)
+                return Ok(await _jobService.GetPageByOrganizationAsync(orgId, status, search, page, pageSize, ct));
 
             var jobs = await _jobService.GetByOrganizationAsync(orgId, status, ct);
             return Ok(jobs);

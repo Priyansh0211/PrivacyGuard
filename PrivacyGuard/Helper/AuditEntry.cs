@@ -1,8 +1,10 @@
 ﻿using Microsoft.EntityFrameworkCore.ChangeTracking;
 using System.Text.Json;
+using PrivacyGuard.Models;
 
-namespace PrivacyGuard.Models
+namespace PrivacyGuard.Helpers
 {
+    // Not a database table: ApplicationDbContext uses it while saving, to turn one tracked change into an AuditLog row.
     public class AuditEntry
     {
         public EntityEntry Entry { get; }

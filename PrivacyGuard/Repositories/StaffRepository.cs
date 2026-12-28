@@ -16,7 +16,9 @@ namespace PrivacyGuard.Repositories
 
         public async Task<bool> StaffExistsAsync(string email)
         {
-            return await _context.Users.AnyAsync(u => u.Email == email);
+            // Also a data principal's email: sign-in finds staff first, so that person could not sign in.
+            return await _context.Users.AnyAsync(u => u.Email == email)
+                || await _context.DataPrincipals.AnyAsync(dp => dp.Email == email && dp.AnonymizedAt == null);
         }
 
         public async Task<User> AddStaffAsync(User user)

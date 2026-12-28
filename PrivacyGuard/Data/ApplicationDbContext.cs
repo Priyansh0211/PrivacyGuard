@@ -1,5 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using PrivacyGuard.Helpers;
 using PrivacyGuard.Models;
 using System.Data;
 using System.Security.Claims;
@@ -55,7 +56,7 @@ namespace PrivacyGuard.Data
 
             if (ownsTransaction)
             {
-                transaction = await Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+                transaction = await Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
             }
 
             try
@@ -134,7 +135,7 @@ namespace PrivacyGuard.Data
             var ownsTransaction = transaction == null;
 
             if (ownsTransaction)
-                transaction = await Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+                transaction = await Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
 
             try
             {
@@ -203,7 +204,7 @@ namespace PrivacyGuard.Data
 
             if (ownsTransaction)
             {
-                transaction = await Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+                transaction = await Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
             }
 
             try
@@ -269,12 +270,9 @@ namespace PrivacyGuard.Data
         public DbSet<RolePermission> RolePermissions { get; set; }
         public DbSet<Grievance> Grievances { get; set; }
         public DbSet<GrievanceMessage> GrievanceMessages { get; set; }
-        public DbSet<BulkImportBatch> BulkImportBatches { get; set; }
-        public DbSet<BulkImportRow> BulkImportRows { get; set; }
         public DbSet<DataPrincipal> DataPrincipals { get; set; }
         public DbSet<PrincipalIdentifier> PrincipalIdentifiers { get; set; }
         public DbSet<ConsentPurpose> ConsentPurposes { get; set; }
-        public DbSet<ConsentNoticeTemplate> ConsentNoticeTemplates { get; set; }
         public DbSet<ConsentRecord> ConsentRecords { get; set; }
         public DbSet<ConsentDetail> ConsentDetails { get; set; }
         public DbSet<DataCategory> DataCategories { get; set; }
@@ -549,6 +547,46 @@ namespace PrivacyGuard.Data
             modelBuilder.Entity<IngestionJobRecord>()
                 .HasIndex(r => new { r.OrganizationId, r.CreatedAtUtc });
 
+            // Lists are shown newest first per organisation; without these SQL Server sorts the whole table.
+            modelBuilder.Entity<DataPrincipal>()
+                .HasIndex(p => new { p.OrganizationId, p.CreatedAt })
+                .HasDatabaseName("IX_DataPrincipals_Org_CreatedAt");
+
+            modelBuilder.Entity<DataPrincipal>()
+                .HasIndex(p => new { p.OrganizationId, p.ReferenceId })
+                .HasDatabaseName("IX_DataPrincipals_Org_ReferenceId");
+
+            modelBuilder.Entity<ConsentRecord>()
+                .HasIndex(c => new { c.OrganizationId, c.CreatedAt })
+                .HasDatabaseName("IX_ConsentRecords_Org_CreatedAt");
+
+            modelBuilder.Entity<Grievance>()
+                .HasIndex(g => new { g.OrganizationId, g.CreatedAt })
+                .HasDatabaseName("IX_Grievances_Org_CreatedAt");
+
+            modelBuilder.Entity<PrivacyRequest>()
+                .HasIndex(r => new { r.OrganizationId, r.CreatedAt })
+                .HasDatabaseName("IX_PrivacyRequests_Org_CreatedAt");
+
+            modelBuilder.Entity<DataBreachIncident>()
+                .HasIndex(b => new { b.OrganizationId, b.CreatedAt })
+                .HasDatabaseName("IX_DataBreachIncidents_Org_CreatedAt");
+
+            modelBuilder.Entity<ComplianceJob>()
+                .HasIndex(j => new { j.OrganizationId, j.CreatedAtUtc })
+                .HasDatabaseName("IX_ComplianceJobs_Org_CreatedAt");
+
+            // A privacy request's page lists the jobs started from it.
+            modelBuilder.Entity<ComplianceJob>()
+                .HasIndex(j => new { j.OrganizationId, j.SourceRequestId })
+                .HasDatabaseName("IX_ComplianceJobs_Org_SourceRequest");
+
+            // Ingestion looks people up by (Kind, Value) for every batch; without this it scans the whole table.
+            modelBuilder.Entity<PrincipalIdentifier>()
+                .HasIndex(i => new { i.Kind, i.Value })
+                .IncludeProperties(i => i.DataPrincipalId)
+                .HasDatabaseName("IX_PrincipalIdentifiers_Kind_Value");
+
             modelBuilder.Entity<ApiBridgeRequest>()
                 .HasIndex(r => new { r.ComplianceJobStepId, r.SentAtUtc });
         }
@@ -560,8 +598,10 @@ namespace PrivacyGuard.Data
 
             if (ownsTransaction)
             {
+                // Read committed is enough: the audit chain is guarded by its own per-organisation lock
+                // (LockAuditChain). Serializable range-locked every table a save touched and made all writes wait.
                 transaction = await Database.BeginTransactionAsync(
-                    IsolationLevel.Serializable,
+                    IsolationLevel.ReadCommitted,
                     cancellationToken);
             }
 
@@ -645,7 +685,7 @@ namespace PrivacyGuard.Data
                 if (entry.Entity is AuditLog || entry.State == EntityState.Detached || entry.State == EntityState.Unchanged)
                     continue;
 
-                if (entry.Entity is IngestionJobRecord or BulkImportRow)
+                if (entry.Entity is IngestionJobRecord)
                     continue;
 
                 if (entry.Entity is User &&
@@ -817,6 +857,20 @@ namespace PrivacyGuard.Data
             }
         }
 
+        // One writer at a time per organisation reads the chain tail and appends to it. The lock belongs to the
+        // transaction, so it is released on commit or rollback. Other tables are not locked by it.
+        private void LockAuditChain(Guid organizationKey)
+        {
+            if (!Database.IsSqlServer() || Database.CurrentTransaction == null)
+                return;
+
+            Database.ExecuteSqlRaw(
+                "DECLARE @r int; " +
+                "EXEC @r = sp_getapplock @Resource = {0}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 30000; " +
+                "IF @r < 0 THROW 51000, 'The audit trail is busy. Please try again.', 1;",
+                "kavach-audit-chain:" + organizationKey.ToString("N"));
+        }
+
         private void ApplyHashChaining(AuditLog newLog, Dictionary<Guid, AuditLog> chainTails)
         {
             AuditLog? lastLog = null;
@@ -826,6 +880,8 @@ namespace PrivacyGuard.Data
 
             if (lastLog == null)
             {
+                LockAuditChain(organizationKey);
+
                 var persistedLastLog = AuditLogs
                     .AsNoTracking()
                     .Where(a => a.OrganizationId == newLog.OrganizationId)

@@ -8,9 +8,8 @@ namespace PrivacyGuard.DTOs
         string? Password);
 
     /// <summary>
-    /// Direct DB: send Host/Port/DatabaseName + Discovery (read-only login).
-    /// Execution (write login) is optional and is normally added after the mapping is approved.
-    /// DiscoveryConnectionString/ExecutionConnectionString are kept only for older clients (SQL Server).
+    /// Direct DB: send Host/Port/DatabaseName + Discovery (a read-only login). Kavach only reads the organisation's
+    /// database, so there is no write login. DiscoveryConnectionString is kept only for older clients (SQL Server).
     /// </summary>
     public record CreateDataSourceRequest(
         Guid? OrgUnitId,
@@ -22,12 +21,10 @@ namespace PrivacyGuard.DTOs
         string? DatabaseName = null,
         bool TrustServerCertificate = false,
         SourceCredentialRequest? Discovery = null,
-        SourceCredentialRequest? Execution = null,
         string? DiscoveryConnectionString = null,
-        string? ExecutionConnectionString = null,
         string? ApiBridgeEndpointUrl = null);
 
-    /// <summary>Null fields keep the saved value. RemoveExecution=true deletes the saved write login.</summary>
+    /// <summary>Null fields keep the saved value.</summary>
     public record UpdateDataSourceRequest(
         Guid? OrgUnitId,
         string SourceName,
@@ -37,10 +34,7 @@ namespace PrivacyGuard.DTOs
         string? DatabaseName = null,
         bool? TrustServerCertificate = null,
         SourceCredentialRequest? Discovery = null,
-        SourceCredentialRequest? Execution = null,
-        bool RemoveExecution = false,
         string? DiscoveryConnectionString = null,
-        string? ExecutionConnectionString = null,
         string? ApiBridgeEndpointUrl = null);
 
     public record DataSourceResponse(
@@ -51,7 +45,6 @@ namespace PrivacyGuard.DTOs
         DataSourceDbType DbType,
         string ConnectionMode,
         bool HasDiscoveryConnection,
-        bool HasExecutionConnection,
         string LastHealthStatus,
         DateTime? LastCheckedAtUtc,
         DateTime CreatedAtUtc,
@@ -59,7 +52,6 @@ namespace PrivacyGuard.DTOs
         int? Port,
         string? DatabaseName,
         string? DiscoveryUsername,
-        string? ExecutionUsername,
         bool TrustServerCertificate,
         string? ServerVersion,
         bool? DiscoveryLoginCanWrite,
@@ -75,7 +67,6 @@ namespace PrivacyGuard.DTOs
         DateTime CheckedAtUtc,
         string? ServerVersion = null,
         bool? DiscoveryLoginCanWrite = null,
-        bool? ExecutionHealthy = null,
         string? Warning = null);
 
     /// <summary>
@@ -110,7 +101,6 @@ namespace PrivacyGuard.DTOs
         int? Port = null,
         bool TrustServerCertificate = false,
         SourceCredentialRequest? Discovery = null,
-        SourceCredentialRequest? Execution = null,
         Guid? OrgUnitId = null,
         Guid? FromDataSourceId = null);
 
