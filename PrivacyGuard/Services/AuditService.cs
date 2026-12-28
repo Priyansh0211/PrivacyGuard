@@ -1,4 +1,6 @@
-﻿using Microsoft.Extensions.Caching.Memory;
+﻿using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Extensions.Caching.Memory;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Helpers;
 using PrivacyGuard.Interfaces.Repositories;
@@ -21,27 +23,29 @@ namespace PrivacyGuard.Services
         }
 
      
-           public async Task<List<AuditLogDto>> GetOrganizationLogsAsync(Guid organizationId)
+           public async Task<List<AuditLogDto>> GetOrganizationLogsAsync(Guid organizationId, BranchScope scope)
         {
-            return await _auditRepository.GetLogsByOrganizationAsync(organizationId);
+            return await _auditRepository.GetLogsByOrganizationAsync(organizationId, scope);
         }
 
         public async Task<PagedResult<AuditLogDto>> SearchOrganizationLogsAsync(
-            Guid organizationId, AuditLogQuery filter, int? page, int? pageSize, CancellationToken cancellationToken = default)
+            Guid organizationId, AuditLogQuery filter, int? page, int? pageSize, BranchScope scope, CancellationToken cancellationToken = default)
         {
             // Up to 500 per page so a CSV export needs few calls.
             var (p, s) = Paging.Normalize(page, pageSize, defaultPageSize: 20, maxPageSize: 500);
-            var (rows, total) = await _auditRepository.SearchLogsAsync(organizationId, filter, p, s, cancellationToken);
+            var (rows, total) = await _auditRepository.SearchLogsAsync(organizationId, filter, p, s, scope, cancellationToken);
             return new PagedResult<AuditLogDto> { Items = rows, TotalCount = total, Page = p, PageSize = s };
         }
 
-        public async Task<AuditLogSummaryDto> GetOrganizationLogSummaryAsync(Guid organizationId, CancellationToken cancellationToken = default)
+        public async Task<AuditLogSummaryDto> GetOrganizationLogSummaryAsync(Guid organizationId, BranchScope scope, CancellationToken cancellationToken = default)
         {
-            var key = "audit-summary:" + organizationId.ToString("N");
+            // One cache entry per organisation and per set of branches, so two branches never share numbers.
+            var scopeKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scope.CacheKey)))[..32];
+            var key = "audit-summary:" + organizationId.ToString("N") + ":" + scopeKey;
             if (_cache.TryGetValue(key, out AuditLogSummaryDto? cached) && cached != null)
                 return cached;
 
-            var groups = await _auditRepository.GetLogGroupsAsync(organizationId, cancellationToken);
+            var groups = await _auditRepository.GetLogGroupsAsync(organizationId, scope, cancellationToken);
             var summary = new AuditLogSummaryDto
             {
                 Total = groups.Sum(g => g.Count),

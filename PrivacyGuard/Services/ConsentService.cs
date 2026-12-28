@@ -16,34 +16,36 @@ namespace PrivacyGuard.Services
     public class ConsentService : IConsentService
     {
         private readonly IConsentRepository _repository;
+        private readonly IConsentWithdrawalOrchestrator _withdrawalOrchestrator;
 
-        public ConsentService(IConsentRepository repository)
+        public ConsentService(IConsentRepository repository, IConsentWithdrawalOrchestrator withdrawalOrchestrator)
         {
             _repository = repository;
+            _withdrawalOrchestrator = withdrawalOrchestrator;
         }
 
         // ==========================================
         // UI Filters aur Grid Data
         // ==========================================
-        public async Task<IEnumerable<object>> GetFilteredRecordsAsync(Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate)
+        public async Task<IEnumerable<object>> GetFilteredRecordsAsync(Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate, BranchScope scope)
         {
-            var records = await _repository.GetFilteredRecordsAsync(organizationId, reference, status, purpose, channel, fromDate, toDate);
+            var records = await _repository.GetFilteredRecordsAsync(organizationId, reference, status, purpose, channel, fromDate, toDate, scope);
             return records.Select(c => MapToConsentArtifact(c));
         }
 
-        public async Task<PagedResult<object>> GetFilteredRecordsPageAsync(Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate, int? page, int? pageSize, string? search = null)
+        public async Task<PagedResult<object>> GetFilteredRecordsPageAsync(Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate, int? page, int? pageSize, BranchScope scope, string? search = null)
         {
             var (p, s) = Paging.Normalize(page, pageSize, defaultPageSize: 25, maxPageSize: 500);
-            var (records, total) = await _repository.GetFilteredRecordsPageAsync(organizationId, reference, status, purpose, channel, fromDate, toDate, p, s, search);
+            var (records, total) = await _repository.GetFilteredRecordsPageAsync(organizationId, reference, status, purpose, channel, fromDate, toDate, p, s, scope, search);
             return new PagedResult<object> { Items = records.Select(MapToConsentArtifact).ToList(), TotalCount = total, Page = p, PageSize = s };
         }
 
-        public Task<ConsentStatsDto> GetStatsAsync(Guid organizationId, int months)
+        public Task<ConsentStatsDto> GetStatsAsync(Guid organizationId, int months, BranchScope scope, int topPurposes = 6)
         {
             var now = DateTime.UtcNow;
             var count = Math.Clamp(months, 1, 24);
             var first = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(-(count - 1));
-            return _repository.GetStatsAsync(organizationId, first, now);
+            return _repository.GetStatsAsync(organizationId, first, now, scope, Math.Max(0, topPurposes));
         }
 
         public async Task<IEnumerable<ConsentPurpose>> GetPurposesAsync(Guid organizationId)
@@ -121,50 +123,19 @@ namespace PrivacyGuard.Services
             return (true, "Success", record.ReceiptId);
         }
 
-        public async Task<bool> WithdrawConsentAsync(Guid consentRecordId, Guid organizationId, Guid? requiredDataPrincipalId = null)
+        public async Task<bool> WithdrawConsentAsync(
+            Guid consentRecordId,
+            Guid organizationId,
+            Guid? requiredDataPrincipalId = null)
         {
-            var oldRecord = await _repository.GetByIdAsync(consentRecordId, organizationId);
-            if (oldRecord == null) return false;
+            var result = await _withdrawalOrchestrator.OrchestrateWithdrawalAsync(
+                consentRecordId: consentRecordId,
+                organizationId: organizationId,
+                request: null, // null = full withdrawal (all active purposes in record)
+                requiredDataPrincipalId: requiredDataPrincipalId);
 
-            // USR-03..07: Customer kisi doosre customer ka consent withdraw nahi kar sakta
-            if (requiredDataPrincipalId.HasValue && oldRecord.DataPrincipalId != requiredDataPrincipalId.Value)
-                return false;
-
-            var newRecord = new ConsentRecord
-            {
-                ConsentRecordId = Guid.NewGuid(),
-                OrganizationId = organizationId,
-                DataPrincipalId = oldRecord.DataPrincipalId,
-                Channel = oldRecord.Channel,
-                Language = oldRecord.Language,
-                ReferenceNumber = oldRecord.ReferenceNumber,
-                ReceiptId = $"RCP-{DateTime.UtcNow:yyyyMMdd}-{RandomNumberGenerator.GetInt32(100000, 1000000)}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}",
-                PreviousRecordId = oldRecord.ConsentRecordId,
-                Version = oldRecord.Version + 1,
-                OverallStatus = ConsentStatus.Withdrawn,
-                CreatedAt = DateTime.UtcNow
-            };
-
-            foreach (var detail in oldRecord.ConsentDetails)
-            {
-                newRecord.ConsentDetails.Add(new ConsentDetail
-                {
-                    ConsentDetailId = Guid.NewGuid(),
-                    ConsentRecordId = newRecord.ConsentRecordId,
-                    ConsentPurposeId = detail.ConsentPurposeId,
-                    Decision = "No",
-                    Status = "Withdrawn"
-                });
-            }
-
-            var payload = new { newRecord.ReceiptId, newRecord.DataPrincipalId, Action = "Withdrawal" };
-            newRecord.ArtifactHash = GenerateHash(payload);
-
-            await _repository.AddAsync(newRecord);
-            await _repository.SaveChangesAsync();
-            return true;
+            return result.IsSuccess;
         }
-
         // ==========================================
         // LATEST & HISTORY MAPS
         // ==========================================
@@ -353,7 +324,11 @@ namespace PrivacyGuard.Services
                 LegalName = request.LegalName,
                 Relationship = request.Relationship,
                 Country = request.Country,
-                DataLeavesIndia = request.DataLeavesIndia
+                DataLeavesIndia = request.DataLeavesIndia,
+                WebhookUrl = string.IsNullOrWhiteSpace(request.WebhookUrl) ? null : request.WebhookUrl.Trim(),
+                EncryptedWebhookSecret = string.IsNullOrWhiteSpace(request.WebhookSecret) ? null : request.WebhookSecret.Trim(),
+                IsWebhookActive = request.IsWebhookActive && !string.IsNullOrWhiteSpace(request.WebhookUrl),
+                TimeoutSeconds = Math.Clamp(request.TimeoutSeconds <= 0 ? 10 : request.TimeoutSeconds, 3, 60)
             };
 
             return await _repository.AddProcessorAsync(processor);
@@ -369,6 +344,14 @@ namespace PrivacyGuard.Services
             processor.Relationship = dto.Relationship;
             processor.Country = dto.Country;
             processor.DataLeavesIndia = dto.DataLeavesIndia;
+
+            processor.WebhookUrl = string.IsNullOrWhiteSpace(dto.WebhookUrl) ? null : dto.WebhookUrl.Trim();
+            if (!string.IsNullOrWhiteSpace(dto.WebhookSecret))
+            {
+                processor.EncryptedWebhookSecret = dto.WebhookSecret.Trim();
+            }
+            processor.IsWebhookActive = dto.IsWebhookActive && !string.IsNullOrWhiteSpace(dto.WebhookUrl);
+            processor.TimeoutSeconds = Math.Clamp(dto.TimeoutSeconds <= 0 ? 10 : dto.TimeoutSeconds, 3, 60);
 
             await _repository.SaveChangesAsync();
             return processor;

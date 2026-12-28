@@ -20,7 +20,11 @@ namespace PrivacyGuard.Interfaces.Repositories
         Task<IngestionJobInfo?> FailJobAsync(Guid jobId, string message, CancellationToken cancellationToken);
 
         /// <summary>Newest jobs of one organisation (for the admin screen).</summary>
-        Task<List<IngestionJobInfo>> GetRecentJobsAsync(Guid organizationId, int take, CancellationToken cancellationToken);
+        Task<List<IngestionJobInfo>> GetRecentJobsAsync(Guid organizationId, int take, BranchScope scope, CancellationToken cancellationToken);
+
+        /// <summary>Imports that failed or finished with failed rows since a time, newest first, with the full count.</summary>
+        Task<(int Count, List<IngestionJobInfo> Rows)> GetProblemJobsAsync(Guid organizationId, BranchScope scope,
+            DateTime sinceUtc, int take, CancellationToken cancellationToken);
 
         Task<bool> HasRunningJobForDataSourceAsync(Guid dataSourceId, CancellationToken cancellationToken);
 

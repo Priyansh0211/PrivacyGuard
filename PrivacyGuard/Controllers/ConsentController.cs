@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
+using PrivacyGuard.Services;
+using PrivacyGuard.Models;
 using System;
 using System.Linq;
 using System.Security.Claims;
@@ -16,11 +18,23 @@ namespace PrivacyGuard.Controllers
     public class ConsentController : ControllerBase
     {
         private readonly IConsentService _consentService;
+        private readonly PolicyDecisionService _policyDecisionService;
 
-        public ConsentController(IConsentService consentService)
+        public ConsentController(IConsentService consentService, PolicyDecisionService policyDecisionService)
         {
             _consentService = consentService;
+            _policyDecisionService = policyDecisionService;
+        private readonly IAccessScopeService _scope;
+
+        public ConsentController(IConsentService consentService, IAccessScopeService scope)
+        {
+            _consentService = consentService;
+            _scope = scope;
         }
+
+        // Staff in a branch see only people of their branch. A data principal is checked by ownership instead.
+        private async Task<bool> StaffMaySeeAsync(Guid orgId, ScopedRecordKind kind, Guid id) =>
+            await _scope.CanSeeAsync(orgId, await _scope.GetBranchScopeAsync(User), kind, id);
 
         private (bool isValid, Guid userId, Guid orgId, string userType) GetAuthContext()
         {
@@ -59,27 +73,29 @@ namespace PrivacyGuard.Controllers
         {
             var auth = GetAuthContext();
             if (!auth.isValid) return Unauthorized();
+            var scope = await _scope.GetBranchScopeAsync(User);
 
             // With ?page= one page comes back: { items, totalCount, page, pageSize, totalPages }.
             if (page.HasValue)
                 return Ok(await _consentService.GetFilteredRecordsPageAsync(
-                    auth.orgId, reference, status, purpose, channel, fromDate, toDate, page, pageSize, search));
+                    auth.orgId, reference, status, purpose, channel, fromDate, toDate, page, pageSize, scope, search));
 
             var records = await _consentService.GetFilteredRecordsAsync(
-                auth.orgId, reference, status, purpose, channel, fromDate, toDate);
+                auth.orgId, reference, status, purpose, channel, fromDate, toDate, scope);
 
             return Ok(records);
         }
 
-        // Dashboard numbers (total, active, top purposes, last N months) without loading every record.
+        // Dashboard numbers (total, active, purposes, last N months) without loading every record.
+        // purposes = how many purposes to return, biggest first (default 6); 0 = all of them.
         [HttpGet("stats")]
         [HasPermission("Consent.View")]
-        public async Task<IActionResult> GetConsentStats([FromQuery] int months = 6)
+        public async Task<IActionResult> GetConsentStats([FromQuery] int months = 6, [FromQuery] int purposes = 6)
         {
             var auth = GetAuthContext();
             if (!auth.isValid) return Unauthorized();
 
-            return Ok(await _consentService.GetStatsAsync(auth.orgId, months));
+            return Ok(await _consentService.GetStatsAsync(auth.orgId, months, await _scope.GetBranchScopeAsync(User), purposes));
         }
 
         [HttpGet("record/{id}")]
@@ -88,6 +104,9 @@ namespace PrivacyGuard.Controllers
         {
             var auth = GetAuthContext();
             if (!auth.isValid) return Unauthorized();
+
+            if (!await StaffMaySeeAsync(auth.orgId, ScopedRecordKind.ConsentRecord, id))
+                return NotFound("Consent record not found.");
 
             var consentRecord = await _consentService.GetConsentRecordByIdAsync(id, auth.orgId);
             if (consentRecord == null) return NotFound("Consent record not found.");
@@ -122,6 +141,8 @@ namespace PrivacyGuard.Controllers
             // USR-03..07: Customer sirf apna hi latest consent dekh sakta hai
             if (auth.userType == "DataPrincipal" && dataPrincipalId != auth.userId)
                 return Forbid();
+            if (auth.userType != "DataPrincipal" && !await StaffMaySeeAsync(auth.orgId, ScopedRecordKind.DataPrincipal, dataPrincipalId))
+                return NotFound("No records found.");
 
             var consent = await _consentService.GetLatestConsentAsync(dataPrincipalId, auth.orgId);
             if (consent == null) return NotFound("No records found.");
@@ -142,6 +163,8 @@ namespace PrivacyGuard.Controllers
             // USR-03..07: Customer sirf apni hi consent history dekh sakta hai
             if (auth.userType == "DataPrincipal" && dataPrincipalId != auth.userId)
                 return Forbid();
+            if (auth.userType != "DataPrincipal" && !await StaffMaySeeAsync(auth.orgId, ScopedRecordKind.DataPrincipal, dataPrincipalId))
+                return Ok(Array.Empty<object>());
 
             var history = await _consentService.GetHistoryAsync(dataPrincipalId, auth.orgId);
             return Ok(history);
@@ -200,6 +223,10 @@ namespace PrivacyGuard.Controllers
                 else if (request.DataPrincipalId != auth.userId)
                     return Forbid();
             }
+            else if (!await StaffMaySeeAsync(auth.orgId, ScopedRecordKind.DataPrincipal, request.DataPrincipalId))
+            {
+                return BadRequest(new { Error = "This person is not in your branch." });
+            }
 
             var result = await _consentService.RecordConsentAsync(request, auth.orgId);
             if (!result.IsSuccess) return BadRequest(new { Error = result.Message });
@@ -208,6 +235,23 @@ namespace PrivacyGuard.Controllers
         }
 
         // Line 141: Customer (Consent.CreatePublic + Ownership check) + Admin (Consent.Manage)
+
+        // Read-only policy evaluation endpoint. Processing systems should call this before
+        // performing a purpose-scoped operation; REVIEW is intentionally not a permit.
+        [HttpPost("policy/evaluate")]
+        [HasPermission("Consent.View")]
+        public async Task<IActionResult> EvaluatePolicy([FromBody] PolicyDecisionRequestDto request, CancellationToken cancellationToken)
+        {
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
+
+            if (auth.userType == "DataPrincipal" && request.DataPrincipalId != auth.userId)
+                return Forbid();
+
+            var result = await _policyDecisionService.EvaluateAsync(auth.orgId, request, cancellationToken);
+            return Ok(result);
+        }
+
         [HttpPost("withdraw/{consentRecordId}")]
         public async Task<IActionResult> WithdrawConsent(Guid consentRecordId)
         {
@@ -218,6 +262,8 @@ namespace PrivacyGuard.Controllers
                 return Forbid();
 
             Guid? requiredOwnerId = auth.userType == "DataPrincipal" ? auth.userId : null;
+            if (requiredOwnerId == null && !await StaffMaySeeAsync(auth.orgId, ScopedRecordKind.ConsentRecord, consentRecordId))
+                return NotFound("Consent record not found.");
 
             var success = await _consentService.WithdrawConsentAsync(consentRecordId, auth.orgId, requiredOwnerId);
             if (!success) return NotFound("Consent record not found.");

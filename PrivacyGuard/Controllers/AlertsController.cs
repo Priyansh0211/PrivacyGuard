@@ -10,10 +10,12 @@ namespace PrivacyGuard.Controllers
     public class AlertsController : ControllerBase
     {
         private readonly IAlertFeedService _alertFeedService;
+        private readonly IAccessScopeService _scope;
 
-        public AlertsController(IAlertFeedService alertFeedService)
+        public AlertsController(IAlertFeedService alertFeedService, IAccessScopeService scope)
         {
             _alertFeedService = alertFeedService;
+            _scope = scope;
         }
 
         // GET /api/Alerts/admin?take=20
@@ -30,7 +32,7 @@ namespace PrivacyGuard.Controllers
                 .Select(c => c.Value)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            return Ok(await _alertFeedService.GetAdminFeedAsync(organizationId, permissions, take, cancellationToken));
+            return Ok(await _alertFeedService.GetAdminFeedAsync(organizationId, permissions, take, await _scope.GetBranchScopeAsync(User), cancellationToken));
         }
     }
 }

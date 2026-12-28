@@ -13,10 +13,12 @@ namespace PrivacyGuard.Controllers
     public class AuditController : ControllerBase
     {
         private readonly IAuditService _auditService;
+        private readonly IAccessScopeService _scope;
 
-        public AuditController(IAuditService auditService)
+        public AuditController(IAuditService auditService, IAccessScopeService scope)
         {
             _auditService = auditService;
+            _scope = scope;
         }
 
         [HttpGet("logs")]
@@ -43,10 +45,10 @@ namespace PrivacyGuard.Controllers
             if (page.HasValue)
             {
                 var filter = new AuditLogQuery { Search = search, Action = action, Table = table, Outcome = outcome, From = from, To = to };
-                return Ok(await _auditService.SearchOrganizationLogsAsync(organizationId, filter, page, pageSize, cancellationToken));
+                return Ok(await _auditService.SearchOrganizationLogsAsync(organizationId, filter, page, pageSize, await _scope.GetBranchScopeAsync(User), cancellationToken));
             }
 
-            var logs = await _auditService.GetOrganizationLogsAsync(organizationId);
+            var logs = await _auditService.GetOrganizationLogsAsync(organizationId, await _scope.GetBranchScopeAsync(User));
             return Ok(logs);
         }
 
@@ -59,7 +61,7 @@ namespace PrivacyGuard.Controllers
             if (string.IsNullOrEmpty(orgIdClaim) || !Guid.TryParse(orgIdClaim, out Guid organizationId))
                 return Unauthorized(new { Error = "Invalid token or organization data." });
 
-            return Ok(await _auditService.GetOrganizationLogSummaryAsync(organizationId, cancellationToken));
+            return Ok(await _auditService.GetOrganizationLogSummaryAsync(organizationId, await _scope.GetBranchScopeAsync(User), cancellationToken));
         }
     }
 }

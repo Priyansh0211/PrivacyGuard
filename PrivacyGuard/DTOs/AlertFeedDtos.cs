@@ -10,6 +10,8 @@
         public AlertSectionDto? Erasures { get; set; }
         // Erasure tasks waiting for a system owner (Direct DB sources).
         public AlertSectionDto? ErasureTasks { get; set; }
+        // Imports (CSV upload, Direct DB, webhook) of the last 7 days that failed or have failed rows.
+        public AlertSectionDto? Imports { get; set; }
     }
 
     // OpenCount is the full number of open items; Items holds at most the requested number.

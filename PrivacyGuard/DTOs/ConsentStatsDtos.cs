@@ -8,6 +8,8 @@
         public int Withdrawn { get; set; }
         public int ExpiredOrDeclined { get; set; }
         public List<ConsentPurposeStatDto> Purposes { get; set; } = new();
+        // How many purposes there are in all (Purposes may hold only the top few).
+        public int PurposeCount { get; set; }
         public List<ConsentMonthStatDto> Months { get; set; } = new();
     }
 
