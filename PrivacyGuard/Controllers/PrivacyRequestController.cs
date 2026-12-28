@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
+using PrivacyGuard.Models;
 using System;
 using System.Security.Claims;
 using System.Threading.Tasks;
@@ -15,13 +16,19 @@ namespace PrivacyGuard.Controllers
     public class PrivacyRequestController : ControllerBase
     {
         private readonly IPrivacyRequestService _service;
+        private readonly IAccessScopeService _scope;
 
-        public PrivacyRequestController(IPrivacyRequestService service)
+        public PrivacyRequestController(IPrivacyRequestService service, IAccessScopeService scope)
         {
             _service = service;
+            _scope = scope;
         }
 
         // Helper: Token se OrganizationId nikalne ke liye
+        // Branch users work only on requests of people in their branch (404 for others).
+        private async Task<bool> MaySeeRequestAsync(Guid orgId, Guid requestId) =>
+            await _scope.CanSeeAsync(orgId, await _scope.GetBranchScopeAsync(User), ScopedRecordKind.PrivacyRequest, requestId);
+
         private bool TryGetOrganizationId(out Guid organizationId)
         {
             organizationId = Guid.Empty;
@@ -67,6 +74,8 @@ namespace PrivacyGuard.Controllers
             if (!TryGetOrganizationId(out var orgId))
                 return Forbid();
 
+            if (!await MaySeeRequestAsync(orgId, id))
+                return NotFound(new { Message = "Privacy request not found." });
             bool success;
             try
             {
@@ -127,7 +136,7 @@ namespace PrivacyGuard.Controllers
             if (status == "Any status") status = null;
             if (type == "Any right") type = null;
 
-            var result = await _service.GetFilteredRequestsAsync(orgId, search, status, type, overdueOnly, page, pageSize);
+            var result = await _service.GetFilteredRequestsAsync(orgId, search, status, type, overdueOnly, page, pageSize, await _scope.GetBranchScopeAsync(User));
 
             return Ok(result);
         }
@@ -144,6 +153,8 @@ namespace PrivacyGuard.Controllers
                 return Forbid();
 
             Guid? userId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var u) ? u : null;
+            if (!await MaySeeRequestAsync(orgId, id))
+                return NotFound(new { message = "Privacy request not found." });
 
             try
             {
@@ -167,6 +178,8 @@ namespace PrivacyGuard.Controllers
             if (!TryGetOrganizationId(out var orgId))
                 return Forbid();
 
+            if (!await MaySeeRequestAsync(orgId, id))
+                return NotFound(new { Message = "Privacy request not found." });
             var detail = await _service.GetRequestDetailsAsync(id, orgId);
 
             if (detail == null)

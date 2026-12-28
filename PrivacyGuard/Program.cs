@@ -163,6 +163,7 @@ builder.Services.AddScoped<IUserDashboardService, UserDashboardService>();
 builder.Services.AddScoped<IOrgUnitRepository, OrgUnitRepository>();
 builder.Services.AddScoped<IOrgUnitService, OrgUnitService>();
 builder.Services.AddScoped<IAccessScopeService, AccessScopeService>();
+builder.Services.AddScoped<IBranchScopeRepository, BranchScopeRepository>();
 
 builder.Services.AddScoped<IDpiaRepository, DpiaRepository>();
 builder.Services.AddScoped<IDpiaService, DpiaService>();

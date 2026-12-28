@@ -15,15 +15,22 @@ namespace PrivacyGuard.Repositories
             _context = context;
         }
 
-        public async Task<AlertSectionDto> GetOpenGrievancesAsync(Guid organizationId, int take, CancellationToken cancellationToken = default)
+        public async Task<AlertSectionDto> GetOpenGrievancesAsync(Guid organizationId, int take, BranchScope scope, CancellationToken cancellationToken = default)
         {
             var query = _context.Grievances.AsNoTracking()
                 .Where(g => g.OrganizationId == organizationId && (g.Status == "Open" || g.Status == "In Progress"));
+            // Same rule as the grievance list: branch users see people of their branch.
+            if (!scope.IsWholeOrganization)
+            {
+                var units = scope.UnitIds!;
+                query = query.Where(g => _context.DataPrincipals.Any(dp => dp.DataPrincipalId == g.DataPrincipalId
+                    && dp.OrgUnitId != null && units.Contains(dp.OrgUnitId.Value)));
+            }
 
             return new AlertSectionDto
             {
                 OpenCount = await query.CountAsync(cancellationToken),
-                Items = await query.OrderByDescending(g => g.CreatedAt).Take(take)
+                Items = await query.OrderByDescending(g => g.CreatedAt).ThenByDescending(g => g.Id).Take(take)
                     .Select(g => new AlertItemDto { Id = g.Id, Title = g.Subject, Status = g.Status, At = g.CreatedAt, Reference = g.ReferenceId })
                     .ToListAsync(cancellationToken)
             };

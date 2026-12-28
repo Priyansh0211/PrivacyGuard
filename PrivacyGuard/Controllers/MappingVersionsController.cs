@@ -120,7 +120,7 @@ namespace PrivacyGuard.Controllers
             });
         }
 
-        /// <summary>DPO approves. The submitter cannot approve their own version (unless MappingApproval:AllowSelfApproval is on).</summary>
+        /// <summary>DPO approves. The submitter cannot approve their own version.</summary>
         [HttpPost("{id:guid}/approve")]
         [HasPermission("Mapping.Approve")]
         public async Task<IActionResult> Approve(Guid id, [FromBody] ApproveMappingVersionRequest? request, CancellationToken ct)

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
+using PrivacyGuard.Models;
 using System.Security.Claims;
 
 namespace PrivacyGuard.Controllers
@@ -18,11 +19,17 @@ namespace PrivacyGuard.Controllers
     public class ErasureTasksController : ControllerBase
     {
         private readonly IErasureTaskService _tasks;
+        private readonly IAccessScopeService _scope;
 
-        public ErasureTasksController(IErasureTaskService tasks)
+        public ErasureTasksController(IErasureTaskService tasks, IAccessScopeService scope)
         {
             _tasks = tasks;
+            _scope = scope;
         }
+
+        // Branch users see only tasks for people in their branch.
+        private async Task<bool> MaySeeTaskAsync(Guid orgId, Guid stepId, CancellationToken ct) =>
+            await _scope.CanSeeAsync(orgId, await _scope.GetBranchScopeAsync(User), ScopedRecordKind.ErasureTask, stepId, ct);
 
         // GET /api/ErasureTasks?open=true&page=1&pageSize=20  -> { items, totalCount, page, pageSize, totalPages }
         [HttpGet]
@@ -31,7 +38,7 @@ namespace PrivacyGuard.Controllers
             CancellationToken ct = default)
         {
             if (!TryGetOrg(out var orgId)) return Unauthorized();
-            return Ok(await _tasks.ListAsync(orgId, open, page, pageSize, ct));
+            return Ok(await _tasks.ListAsync(orgId, open, page, pageSize, await _scope.GetBranchScopeAsync(User), ct));
         }
 
         // GET /api/ErasureTasks/{stepId}: what to do, table by table, with the person's keys in that system.
@@ -40,6 +47,7 @@ namespace PrivacyGuard.Controllers
         public async Task<IActionResult> Get(Guid stepId, CancellationToken ct)
         {
             if (!TryGetOrg(out var orgId)) return Unauthorized();
+            if (!await MaySeeTaskAsync(orgId, stepId, ct)) return NotFound(new { message = "Erasure task not found." });
             var task = await _tasks.GetAsync(orgId, stepId, ct);
             return task == null ? NotFound(new { message = "Erasure task not found." }) : Ok(task);
         }
@@ -50,6 +58,7 @@ namespace PrivacyGuard.Controllers
         public async Task<IActionResult> Check(Guid stepId, CancellationToken ct)
         {
             if (!TryGetOrg(out var orgId)) return Unauthorized();
+            if (!await MaySeeTaskAsync(orgId, stepId, ct)) return NotFound(new { message = "Erasure task not found." });
             var result = await _tasks.CheckAsync(orgId, stepId, ct);
             return result == null ? NotFound(new { message = "Erasure task not found." }) : Ok(result);
         }
@@ -63,6 +72,7 @@ namespace PrivacyGuard.Controllers
         {
             if (!TryGetOrg(out var orgId)) return Unauthorized();
             Guid? userId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var u) ? u : null;
+            if (!await MaySeeTaskAsync(orgId, stepId, ct)) return NotFound(new { message = "Erasure task not found." });
 
             try
             {

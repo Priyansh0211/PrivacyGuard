@@ -158,7 +158,7 @@ namespace PrivacyGuard.Services
         }
 
         public async Task<PrivacyRequestListResponseDto> GetFilteredRequestsAsync(
-            Guid organizationId, string? search, string? statusStr, string? typeStr, bool overdueOnly, int page, int pageSize)
+            Guid organizationId, string? search, string? statusStr, string? typeStr, bool overdueOnly, int page, int pageSize, BranchScope scope)
         {
             // Convert strings to Enums for Repository
             PrivacyRequestStatus? statusEnum = null;
@@ -176,7 +176,7 @@ namespace PrivacyGuard.Services
 
 
             var (requests, totalCount) = await _repository.GetFilteredRequestsAsync(
-                organizationId, search, statusEnum, typeEnum, overdueOnly, page, pageSize);
+                organizationId, search, statusEnum, typeEnum, overdueOnly, page, pageSize, scope);
 
             // Map Entity to DTO
             var listDto = new PrivacyRequestListResponseDto

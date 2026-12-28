@@ -83,15 +83,12 @@ namespace PrivacyGuard.Services
         // ------------------------------------------------------------------ list / detail
 
         public async Task<PagedResult<ErasureTaskListItem>> ListAsync(Guid organizationId, bool openOnly, int? page, int? pageSize,
-            CancellationToken cancellationToken)
+            BranchScope scope, CancellationToken cancellationToken)
         {
             var (p, s) = Paging.Normalize(page, pageSize, defaultPageSize: 20, maxPageSize: 100);
-            var (rows, total) = await _jobs.GetErasureTasksPageAsync(organizationId, openOnly, p, s, cancellationToken);
+            var (rows, total) = await _jobs.GetErasureTasksPageAsync(organizationId, openOnly, p, s, scope, cancellationToken);
             return new PagedResult<ErasureTaskListItem> { Items = rows, TotalCount = total, Page = p, PageSize = s };
         }
-
-        public Task<int> CountOpenAsync(Guid organizationId, CancellationToken cancellationToken) =>
-            _jobs.CountOpenErasureTasksAsync(organizationId, cancellationToken);
 
         public async Task<ErasureTaskDetail?> GetAsync(Guid organizationId, Guid stepId, CancellationToken cancellationToken)
         {
@@ -100,7 +97,7 @@ namespace PrivacyGuard.Services
                 return null;
 
             var plan = Parse(step.ManualTaskJson);
-            var item = (await _jobs.GetErasureTasksPageAsync(organizationId, openOnly: false, 1, 1, cancellationToken, stepId))
+            var item = (await _jobs.GetErasureTasksPageAsync(organizationId, openOnly: false, 1, 1, BranchScope.WholeOrganization, cancellationToken, stepId))
                 .Rows.FirstOrDefault();
             if (item == null) return null;
 

@@ -105,18 +105,57 @@ namespace PrivacyGuard.Repositories
             return failed;
         }
 
-        public async Task<List<IngestionJobInfo>> GetRecentJobsAsync(Guid organizationId, int take, CancellationToken cancellationToken)
+        // Branch users see imports made for their branch (the job's org unit). Jobs with no unit are left out for them.
+        private static string UnitFilter(SqlCommand cmd, BranchScope scope)
+        {
+            if (scope.IsWholeOrganization) return string.Empty;
+            if (scope.UnitIds!.Count == 0) return " AND 1 = 0";
+            var names = new List<string>();
+            for (var i = 0; i < scope.UnitIds.Count; i++)
+            {
+                names.Add("@u" + i);
+                cmd.Parameters.AddWithValue("@u" + i, scope.UnitIds[i]);
+            }
+            return " AND OrgUnitId IN (" + string.Join(", ", names) + ")";
+        }
+
+        public async Task<List<IngestionJobInfo>> GetRecentJobsAsync(Guid organizationId, int take, BranchScope scope, CancellationToken cancellationToken)
         {
             take = Math.Clamp(take, 1, 200);
             var list = new List<IngestionJobInfo>();
             await using var conn = await _runtime.OpenStagingAsync(cancellationToken);
-            await using var cmd = new SqlCommand(
-                $"SELECT TOP (@take) {JobColumns} FROM dbo.IngestionJobs WHERE OrganizationId = @o ORDER BY CreatedAtUtc DESC;", conn);
+            await using var cmd = new SqlCommand { Connection = conn };
+            cmd.CommandText = $"SELECT TOP (@take) {JobColumns} FROM dbo.IngestionJobs WHERE OrganizationId = @o"
+                + UnitFilter(cmd, scope) + " ORDER BY CreatedAtUtc DESC, JobId DESC;";
             cmd.Parameters.AddWithValue("@take", take);
             cmd.Parameters.AddWithValue("@o", organizationId);
             await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken)) list.Add(ReadJob(reader));
             return list;
+        }
+
+        public async Task<(int Count, List<IngestionJobInfo> Rows)> GetProblemJobsAsync(Guid organizationId, BranchScope scope,
+            DateTime sinceUtc, int take, CancellationToken cancellationToken)
+        {
+            take = Math.Clamp(take, 1, 50);
+            var list = new List<IngestionJobInfo>();
+            var count = 0;
+            await using var conn = await _runtime.OpenStagingAsync(cancellationToken);
+            await using var cmd = new SqlCommand { Connection = conn };
+            cmd.CommandText = $"SELECT TOP (@take) {JobColumns}, COUNT(*) OVER () AS Problems FROM dbo.IngestionJobs " +
+                "WHERE OrganizationId = @o AND Status IN ('Failed', 'CompletedWithErrors') " +
+                "AND COALESCE(CompletedAtUtc, CreatedAtUtc) >= @since" + UnitFilter(cmd, scope) +
+                " ORDER BY COALESCE(CompletedAtUtc, CreatedAtUtc) DESC, JobId DESC;";
+            cmd.Parameters.AddWithValue("@take", take);
+            cmd.Parameters.AddWithValue("@o", organizationId);
+            cmd.Parameters.AddWithValue("@since", sinceUtc);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                list.Add(ReadJob(reader));
+                count = reader.GetInt32(17);
+            }
+            return (count, list);
         }
 
         public async Task<bool> HasRunningJobForDataSourceAsync(Guid dataSourceId, CancellationToken cancellationToken)
