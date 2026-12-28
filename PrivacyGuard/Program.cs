@@ -145,6 +145,10 @@ builder.Services.AddScoped<ICampaignAudienceGroupService, CampaignAudienceGroupS
 
 builder.Services.AddScoped<IConsentRepository, ConsentRepository>();
 builder.Services.AddScoped<IConsentService, ConsentService>();
+builder.Services.AddScoped<IPolicyDecisionService, PolicyDecisionService>();
+builder.Services.AddHttpClient("KavachDownstreamWebhook");
+builder.Services.AddScoped<IConsentWithdrawalOrchestrator, ConsentWithdrawalOrchestrator>();
+builder.Services.AddHostedService<WithdrawalOrchestrationBackgroundService>();
 
 builder.Services.AddScoped<IAdminDashboardRepository, AdminDashboardRepository>();
 builder.Services.AddScoped<IAdminDashboardService, AdminDashboardService>();
@@ -290,6 +294,10 @@ builder.Services.AddHostedService<IngestionBootstrapService>();
 builder.Services.AddHostedService<StagingWriterService>();
 builder.Services.AddHostedService<StagingReaderService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<DirectDbIngestionService>());
+builder.Services.AddHttpClient();
+builder.Services.AddScoped<PolicyDecisionService>();
+builder.Services.AddScoped<ConsentWithdrawalOrchestrator>();
+builder.Services.AddHostedService<WithdrawalOrchestrationBackgroundService>();
 
 // 5. Configure CORS
 var allowedOrigins = builder.Configuration

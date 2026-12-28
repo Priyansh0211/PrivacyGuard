@@ -1,4 +1,5 @@
 ﻿using System;
+using System.ComponentModel.DataAnnotations;
 
 namespace PrivacyGuard.Models
 {
@@ -14,5 +15,15 @@ namespace PrivacyGuard.Models
         public string LegalName { get; set; } = string.Empty;
         public string Country { get; set; } = "IN";
         public bool DataLeavesIndia { get; set; }
+
+        [MaxLength(500)]
+        public string? WebhookUrl { get; set; }
+
+        /// <summary>Encrypted or stored HMAC-SHA256 signing secret for X-Kavach-Signature</summary>
+        [MaxLength(500)]
+        public string? EncryptedWebhookSecret { get; set; }
+
+        public bool IsWebhookActive { get; set; } = false;
+        public int TimeoutSeconds { get; set; } = 10;
     }
 }

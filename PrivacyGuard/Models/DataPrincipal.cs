@@ -72,5 +72,7 @@ namespace PrivacyGuard.Models
         public ICollection<PrincipalIdentifier> Identifiers { get; set; } = new List<PrincipalIdentifier>();
         public ICollection<PrivacyRequest> PrivacyRequests { get; set; } = new List<PrivacyRequest>();
         public ICollection<ConsentRecord> ConsentRecords { get; set; } = new List<ConsentRecord>();
+        public string? ExternalReferenceId { get; internal set; }
     }
+
 }

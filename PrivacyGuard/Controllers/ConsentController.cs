@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
+using PrivacyGuard.Services;
 using PrivacyGuard.Models;
 using System;
 using System.Linq;
@@ -17,6 +18,12 @@ namespace PrivacyGuard.Controllers
     public class ConsentController : ControllerBase
     {
         private readonly IConsentService _consentService;
+        private readonly PolicyDecisionService _policyDecisionService;
+
+        public ConsentController(IConsentService consentService, PolicyDecisionService policyDecisionService)
+        {
+            _consentService = consentService;
+            _policyDecisionService = policyDecisionService;
         private readonly IAccessScopeService _scope;
 
         public ConsentController(IConsentService consentService, IAccessScopeService scope)
@@ -228,6 +235,23 @@ namespace PrivacyGuard.Controllers
         }
 
         // Line 141: Customer (Consent.CreatePublic + Ownership check) + Admin (Consent.Manage)
+
+        // Read-only policy evaluation endpoint. Processing systems should call this before
+        // performing a purpose-scoped operation; REVIEW is intentionally not a permit.
+        [HttpPost("policy/evaluate")]
+        [HasPermission("Consent.View")]
+        public async Task<IActionResult> EvaluatePolicy([FromBody] PolicyDecisionRequestDto request, CancellationToken cancellationToken)
+        {
+            var auth = GetAuthContext();
+            if (!auth.isValid) return Unauthorized();
+
+            if (auth.userType == "DataPrincipal" && request.DataPrincipalId != auth.userId)
+                return Forbid();
+
+            var result = await _policyDecisionService.EvaluateAsync(auth.orgId, request, cancellationToken);
+            return Ok(result);
+        }
+
         [HttpPost("withdraw/{consentRecordId}")]
         public async Task<IActionResult> WithdrawConsent(Guid consentRecordId)
         {
