@@ -22,6 +22,7 @@ namespace PrivacyGuard.Controllers
         private readonly IProviderCredentialService _credentials;
         private readonly IChunkIngestionPipeline _pipeline;
         private readonly IngestionRuntime _runtime;
+        private readonly IAccessScopeService _scope;
 
         public IngestionController(
             IDirectDbIngestionService directDb,
@@ -29,8 +30,10 @@ namespace PrivacyGuard.Controllers
             IIngestionJobService jobs,
             IProviderCredentialService credentials,
             IChunkIngestionPipeline pipeline,
-            IngestionRuntime runtime)
+            IngestionRuntime runtime,
+            IAccessScopeService scope)
         {
+            _scope = scope;
             _directDb = directDb;
             _csv = csv;
             _jobs = jobs;
@@ -57,6 +60,8 @@ namespace PrivacyGuard.Controllers
 
             if (dto.OrgUnitId.HasValue && !await _credentials.OrgUnitExistsAsync(dto.OrgUnitId.Value, orgId, ct))
                 return BadRequest(new { Error = "The branch does not exist in this organisation." });
+            if (!(await _scope.GetBranchScopeAsync(User)).Allows(dto.OrgUnitId))
+                return BadRequest(new { Error = "Choose your own branch (or one under it) for this import." });
 
             try
             {
@@ -110,6 +115,8 @@ namespace PrivacyGuard.Controllers
 
             if (dto.OrgUnitId.HasValue && !await _credentials.OrgUnitExistsAsync(dto.OrgUnitId.Value, orgId, ct))
                 return BadRequest(new { Error = "The branch does not exist in this organisation." });
+            if (!(await _scope.GetBranchScopeAsync(User)).Allows(dto.OrgUnitId))
+                return BadRequest(new { Error = "Choose your own branch (or one under it) for this import." });
 
             try
             {
@@ -144,7 +151,7 @@ namespace PrivacyGuard.Controllers
             if (!TryGetOrganizationId(out var orgId)) return Unauthorized();
             try
             {
-                return Ok(await _jobs.GetRecentJobsAsync(orgId, take, ct));
+                return Ok(await _jobs.GetRecentJobsAsync(orgId, take, await _scope.GetBranchScopeAsync(User), ct));
             }
             catch (IngestionNotReadyException ex)
             {
@@ -158,7 +165,8 @@ namespace PrivacyGuard.Controllers
         {
             if (!TryGetOrganizationId(out var orgId)) return Unauthorized();
             var job = await _jobs.GetJobAsync(id, ct);
-            return job == null || job.OrganizationId != orgId ? NotFound(new { Error = "Job not found." }) : Ok(job);
+            return job == null || job.OrganizationId != orgId || !(await _scope.GetBranchScopeAsync(User)).Allows(job.OrgUnitId)
+                ? NotFound(new { Error = "Job not found." }) : Ok(job);
         }
 
         [HttpGet("jobs/{id:guid}/failures")]
@@ -167,7 +175,8 @@ namespace PrivacyGuard.Controllers
         {
             if (!TryGetOrganizationId(out var orgId)) return Unauthorized();
             var job = await _jobs.GetJobAsync(id, ct);
-            if (job == null || job.OrganizationId != orgId) return NotFound(new { Error = "Job not found." });
+            if (job == null || job.OrganizationId != orgId || !(await _scope.GetBranchScopeAsync(User)).Allows(job.OrgUnitId))
+                return NotFound(new { Error = "Job not found." });
 
             return Ok(new IngestionFailuresResponse(job.JobId, job.TotalFailed, await _jobs.GetFailuresAsync(id, page, pageSize, ct)));
         }

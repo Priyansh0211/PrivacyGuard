@@ -33,23 +33,23 @@ namespace PrivacyGuard.Services
             return newGrievance.ReferenceId;
         }
 
-        public async Task<List<GrievanceDetailDto>> GetAllGrievancesAsync(Guid orgId)
+        public async Task<List<GrievanceDetailDto>> GetAllGrievancesAsync(Guid orgId, BranchScope scope)
         {
-            var grievances = await _grievanceRepo.GetAllGrievancesAsync(orgId);
+            var grievances = await _grievanceRepo.GetAllGrievancesAsync(orgId, scope);
             return MapToDtoList(grievances);
         }
 
-        public async Task<PagedResult<GrievanceDetailDto>> GetGrievancesPageAsync(Guid orgId, string? search, string? status, string? severity, int? page, int? pageSize)
+        public async Task<PagedResult<GrievanceDetailDto>> GetGrievancesPageAsync(Guid orgId, string? search, string? status, string? severity, int? page, int? pageSize, BranchScope scope)
         {
             var (p, s) = Paging.Normalize(page, pageSize, defaultPageSize: 10);
-            var (rows, total) = await _grievanceRepo.GetGrievancesPageAsync(orgId, search, status, severity, p, s);
+            var (rows, total) = await _grievanceRepo.GetGrievancesPageAsync(orgId, search, status, severity, p, s, scope);
             return new PagedResult<GrievanceDetailDto> { Items = MapToDtoList(rows), TotalCount = total, Page = p, PageSize = s };
         }
 
         // Same buckets as the screens: "Open" exactly, "...progress...", "resolved/closed", "escalat...".
-        public async Task<GrievanceStatsDto> GetStatsAsync(Guid orgId)
+        public async Task<GrievanceStatsDto> GetStatsAsync(Guid orgId, BranchScope scope)
         {
-            var byStatus = await _grievanceRepo.GetStatusCountsAsync(orgId);
+            var byStatus = await _grievanceRepo.GetStatusCountsAsync(orgId, scope);
             var stats = new GrievanceStatsDto { ByStatus = byStatus, Total = byStatus.Values.Sum() };
             foreach (var (status, count) in byStatus)
             {

@@ -1,6 +1,7 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using PrivacyGuard.Data;
 using PrivacyGuard.Interfaces.Repositories;
+using PrivacyGuard.DTOs;
 using PrivacyGuard.Models;
 
 namespace PrivacyGuard.Repositories
@@ -36,13 +37,22 @@ namespace PrivacyGuard.Repositories
                 .ToListAsync();
         }
         public async Task<(List<PrivacyRequest> Requests, int TotalCount)> GetFilteredRequestsAsync(
-    Guid organizationId, string? search, PrivacyRequestStatus? status, PrivacyRequestType? type, bool overdueOnly, int page, int pageSize)
+    Guid organizationId, string? search, PrivacyRequestStatus? status, PrivacyRequestType? type, bool overdueOnly, int page, int pageSize,
+    BranchScope scope)
         {
             // Include DataPrincipal so we can search by their name or show it in the grid
             var query = _context.PrivacyRequests
                 .Include(r => r.DataPrincipal)
                 .Where(r => r.OrganizationId == organizationId)
                 .AsQueryable();
+
+            // Branch users see requests of people in their branch (the person's org unit).
+            if (!scope.IsWholeOrganization)
+            {
+                var units = scope.UnitIds!;
+                query = query.Where(r => _context.DataPrincipals.Any(dp => dp.DataPrincipalId == r.DataPrincipalId
+                    && dp.OrgUnitId != null && units.Contains(dp.OrgUnitId.Value)));
+            }
 
             // 1. Search Filter (Reference ID or Principal Name/Email)
             if (!string.IsNullOrWhiteSpace(search))

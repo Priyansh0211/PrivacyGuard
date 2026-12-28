@@ -14,9 +14,7 @@ namespace PrivacyGuard.Interfaces.Services
             CancellationToken cancellationToken);
 
         Task<PagedResult<ErasureTaskListItem>> ListAsync(Guid organizationId, bool openOnly, int? page, int? pageSize,
-            CancellationToken cancellationToken);
-
-        Task<int> CountOpenAsync(Guid organizationId, CancellationToken cancellationToken);
+            BranchScope scope, CancellationToken cancellationToken);
 
         Task<ErasureTaskDetail?> GetAsync(Guid organizationId, Guid stepId, CancellationToken cancellationToken);
 

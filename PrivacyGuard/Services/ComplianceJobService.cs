@@ -387,9 +387,9 @@ namespace PrivacyGuard.Services
             return job == null ? null : MapToResponse(job);
         }
 
-        public async Task<List<ComplianceJobResponse>> GetByOrganizationAsync(Guid organizationId,ComplianceJobStatus? status = null,CancellationToken cancellationToken = default)
+        public async Task<List<ComplianceJobResponse>> GetByOrganizationAsync(Guid organizationId, BranchScope scope, ComplianceJobStatus? status = null, CancellationToken cancellationToken = default)
         {
-            var list = await _jobRepository.GetByOrganizationAsync(organizationId, status, cancellationToken);
+            var list = await _jobRepository.GetByOrganizationAsync(organizationId, scope, status, cancellationToken);
             return list.Select(MapToResponse).ToList();
         }
 
@@ -399,10 +399,11 @@ namespace PrivacyGuard.Services
             string? search,
             int? page,
             int? pageSize,
+            BranchScope scope,
             CancellationToken cancellationToken = default)
         {
             var (p, s) = Paging.Normalize(page, pageSize, defaultPageSize: 20, maxPageSize: 100);
-            var (rows, total) = await _jobRepository.GetPageByOrganizationAsync(organizationId, status, search, p, s, cancellationToken);
+            var (rows, total) = await _jobRepository.GetPageByOrganizationAsync(organizationId, status, search, p, s, scope, cancellationToken);
             return new PagedResult<ComplianceJobResponse> { Items = rows.Select(MapToResponse).ToList(), TotalCount = total, Page = p, PageSize = s };
         }
 

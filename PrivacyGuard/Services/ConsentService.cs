@@ -27,25 +27,25 @@ namespace PrivacyGuard.Services
         // ==========================================
         // UI Filters aur Grid Data
         // ==========================================
-        public async Task<IEnumerable<object>> GetFilteredRecordsAsync(Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate)
+        public async Task<IEnumerable<object>> GetFilteredRecordsAsync(Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate, BranchScope scope)
         {
-            var records = await _repository.GetFilteredRecordsAsync(organizationId, reference, status, purpose, channel, fromDate, toDate);
+            var records = await _repository.GetFilteredRecordsAsync(organizationId, reference, status, purpose, channel, fromDate, toDate, scope);
             return records.Select(c => MapToConsentArtifact(c));
         }
 
-        public async Task<PagedResult<object>> GetFilteredRecordsPageAsync(Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate, int? page, int? pageSize, string? search = null)
+        public async Task<PagedResult<object>> GetFilteredRecordsPageAsync(Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate, int? page, int? pageSize, BranchScope scope, string? search = null)
         {
             var (p, s) = Paging.Normalize(page, pageSize, defaultPageSize: 25, maxPageSize: 500);
-            var (records, total) = await _repository.GetFilteredRecordsPageAsync(organizationId, reference, status, purpose, channel, fromDate, toDate, p, s, search);
+            var (records, total) = await _repository.GetFilteredRecordsPageAsync(organizationId, reference, status, purpose, channel, fromDate, toDate, p, s, scope, search);
             return new PagedResult<object> { Items = records.Select(MapToConsentArtifact).ToList(), TotalCount = total, Page = p, PageSize = s };
         }
 
-        public Task<ConsentStatsDto> GetStatsAsync(Guid organizationId, int months)
+        public Task<ConsentStatsDto> GetStatsAsync(Guid organizationId, int months, BranchScope scope, int topPurposes = 6)
         {
             var now = DateTime.UtcNow;
             var count = Math.Clamp(months, 1, 24);
             var first = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(-(count - 1));
-            return _repository.GetStatsAsync(organizationId, first, now);
+            return _repository.GetStatsAsync(organizationId, first, now, scope, Math.Max(0, topPurposes));
         }
 
         public async Task<IEnumerable<ConsentPurpose>> GetPurposesAsync(Guid organizationId)

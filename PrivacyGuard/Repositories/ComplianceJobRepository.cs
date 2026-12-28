@@ -55,15 +55,25 @@ namespace PrivacyGuard.Repositories
                     cancellationToken);
         }
 
+        // Branch users see jobs for people in their branch. Jobs with no person are left out for them.
+        private IQueryable<ComplianceJob> InBranch(IQueryable<ComplianceJob> query, BranchScope scope)
+        {
+            if (scope.IsWholeOrganization) return query;
+            var units = scope.UnitIds!;
+            return query.Where(j => j.DataPrincipalId != null && _context.DataPrincipals.Any(dp =>
+                dp.DataPrincipalId == j.DataPrincipalId && dp.OrgUnitId != null && units.Contains(dp.OrgUnitId.Value)));
+        }
+
         public async Task<List<ComplianceJob>> GetByOrganizationAsync(
             Guid organizationId,
+            BranchScope scope,
             ComplianceJobStatus? status = null,
             CancellationToken cancellationToken = default)
         {
-            var query = _context.ComplianceJobs
+            var query = InBranch(_context.ComplianceJobs
                 .AsNoTracking()
                 .Include(j => j.Steps)
-                .Where(j => j.OrganizationId == organizationId);
+                .Where(j => j.OrganizationId == organizationId), scope);
 
             if (status.HasValue)
             {
@@ -81,9 +91,10 @@ namespace PrivacyGuard.Repositories
             string? search,
             int page,
             int pageSize,
+            BranchScope scope,
             CancellationToken cancellationToken = default)
         {
-            var query = _context.ComplianceJobs.AsNoTracking().Where(j => j.OrganizationId == organizationId);
+            var query = InBranch(_context.ComplianceJobs.AsNoTracking().Where(j => j.OrganizationId == organizationId), scope);
 
             if (status.HasValue)
                 query = query.Where(j => j.Status == status.Value);
@@ -221,10 +232,17 @@ namespace PrivacyGuard.Repositories
                 .FirstOrDefaultAsync(s => s.Id == stepId && s.OrganizationId == organizationId, cancellationToken);
 
         public async Task<(List<ErasureTaskListItem> Rows, int TotalCount)> GetErasureTasksPageAsync(
-            Guid organizationId, bool openOnly, int page, int pageSize, CancellationToken cancellationToken = default, Guid? stepId = null)
+            Guid organizationId, bool openOnly, int page, int pageSize, BranchScope scope, CancellationToken cancellationToken = default, Guid? stepId = null)
         {
             var steps = _context.ComplianceJobSteps.AsNoTracking()
                 .Where(s => s.OrganizationId == organizationId && s.ManualTaskCreatedAtUtc != null);
+            if (!scope.IsWholeOrganization)
+            {
+                var units = scope.UnitIds!;
+                steps = steps.Where(s => _context.ComplianceJobs.Any(j => j.Id == s.ComplianceJobId && j.DataPrincipalId != null
+                    && _context.DataPrincipals.Any(dp => dp.DataPrincipalId == j.DataPrincipalId
+                        && dp.OrgUnitId != null && units.Contains(dp.OrgUnitId.Value))));
+            }
             if (stepId.HasValue)
                 steps = steps.Where(s => s.Id == stepId.Value);
             if (openOnly)
@@ -261,10 +279,6 @@ namespace PrivacyGuard.Repositories
                 r.SourceRequestId, r.RequestReference, r.Due, r.DataSourceId, r.SourceName, r.Status.ToString(),
                 r.MatchedRows, r.ManualTaskCreatedAtUtc, r.ManualTaskDoneAtUtc, r.ManualTaskNote)).ToList(), total);
         }
-
-        public Task<int> CountOpenErasureTasksAsync(Guid organizationId, CancellationToken cancellationToken = default) =>
-            _context.ComplianceJobSteps.AsNoTracking()
-                .CountAsync(s => s.OrganizationId == organizationId && s.Status == ComplianceStepStatus.AwaitingAction, cancellationToken);
 
         public Task RequeueAfterManualTaskAsync(Guid jobId, Guid organizationId, CancellationToken cancellationToken = default) =>
             _context.ComplianceJobs
