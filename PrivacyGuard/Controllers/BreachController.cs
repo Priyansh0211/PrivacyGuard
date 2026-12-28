@@ -40,6 +40,19 @@ namespace PrivacyGuard.Controllers
             return Ok(new { message = "Security incident reported successfully." });
         }
 
+        // GET /api/Breach/my-reports: the incidents the signed-in user reported, with their current status.
+        // Any signed-in user, own reports only (replaces the copy the browser used to keep).
+        [HttpGet("my-reports")]
+        public async Task<IActionResult> GetMyReports()
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            var orgIdStr = User.FindFirstValue("OrganizationId");
+            if (!Guid.TryParse(userIdStr, out var userId) || !Guid.TryParse(orgIdStr, out var orgId))
+                return Unauthorized(new { message = "Invalid token claims." });
+
+            return Ok(await _breachService.GetMyReportsAsync(orgId, userId));
+        }
+
         // 2. Admin Dashboard API
         [HttpGet("all")]
         [HasPermission("Breaches.View")] // Dynamic RBAC Applied

@@ -21,6 +21,11 @@ namespace PrivacyGuard.Models
         public string ConnectionMode { get; set; } = "DirectTls";
 
         public string? EncryptedDiscoveryConnStr { get; set; }
+
+        /// <summary>
+        /// Old write login. Kavach no longer writes to organisation databases: this is never used, and
+        /// DataSeeder.RemoveWriteLogins empties it at startup. The column can be dropped in a later migration.
+        /// </summary>
         public string? EncryptedExecutionConnStr { get; set; }
 
         // ---- Direct DB target (non-secret, shown in the UI). Passwords live only inside the
@@ -36,6 +41,7 @@ namespace PrivacyGuard.Models
         [MaxLength(128)]
         public string? DiscoveryUsername { get; set; }
 
+        /// <summary>Old write login's user name: never used, emptied at startup (see EncryptedExecutionConnStr).</summary>
         [MaxLength(128)]
         public string? ExecutionUsername { get; set; }
 

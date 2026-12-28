@@ -74,9 +74,6 @@ namespace PrivacyGuard.Data
                     new Permission { ModuleName = "Data Principal", ActionName = "View Data Principals", SystemName = "DataPrincipal.View" },
                     new Permission { ModuleName = "Data Principal", ActionName = "Manage Data Principals", SystemName = "DataPrincipal.Manage" },
 
-                    // Module 13: Bulk Import Management
-                    new Permission { ModuleName = "Bulk Import", ActionName = "View Imports", SystemName = "Import.View" },
-                    new Permission { ModuleName = "Bulk Import", ActionName = "Manage Imports", SystemName = "Import.Manage" },
 
                     new Permission { ModuleName = "Rules and Acts", ActionName = "Manage Rules", SystemName = "Rules.Manage"},
 
@@ -416,6 +413,47 @@ namespace PrivacyGuard.Data
 
             context.RolePermissions.RemoveRange(context.RolePermissions.Where(rp => removable.Contains(rp.RoleId)));
             context.Roles.RemoveRange(context.Roles.Where(r => removable.Contains(r.Id)));
+            context.SaveChanges();
+        }
+
+        /// <summary>
+        /// Bulk Import was replaced by CSV upload inside Data Ingestion (permissions Ingestion.View / Ingestion.Manage).
+        /// Its two permissions no longer guard anything, so they are taken off every role and deleted.
+        /// </summary>
+        public static void RemoveBulkImportPermissions(ApplicationDbContext context)
+        {
+            var old = new[] { "Import.View", "Import.Manage" };
+            var ids = context.Permissions.Where(p => old.Contains(p.SystemName)).Select(p => p.Id).ToList();
+            if (ids.Count == 0) return;
+
+            context.RolePermissions.RemoveRange(context.RolePermissions.Where(rp => ids.Contains(rp.PermissionId)));
+            context.Permissions.RemoveRange(context.Permissions.Where(p => ids.Contains(p.Id)));
+            context.SaveChanges();
+        }
+
+        /// <summary>
+        /// Kavach only reads organisation databases. Saved write logins are deleted. A source that had only a
+        /// write login keeps it as its read login, and its test shows "this login can change data" until the
+        /// admin enters a read-only login.
+        /// </summary>
+        public static void RemoveWriteLogins(ApplicationDbContext context)
+        {
+            var sources = context.DataSourceConfigs
+                .Where(d => d.EncryptedExecutionConnStr != null || d.ExecutionUsername != null)
+                .ToList();
+            if (sources.Count == 0) return;
+
+            foreach (var d in sources)
+            {
+                if (string.IsNullOrWhiteSpace(d.EncryptedDiscoveryConnStr) && !string.IsNullOrWhiteSpace(d.EncryptedExecutionConnStr))
+                {
+                    d.EncryptedDiscoveryConnStr = d.EncryptedExecutionConnStr;
+                    d.DiscoveryUsername ??= d.ExecutionUsername;
+                    d.DiscoveryLoginCanWrite = true;
+                }
+                d.EncryptedExecutionConnStr = null;
+                d.ExecutionUsername = null;
+            }
             context.SaveChanges();
         }
 

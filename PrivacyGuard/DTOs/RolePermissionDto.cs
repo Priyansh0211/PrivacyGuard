@@ -10,6 +10,8 @@ namespace PrivacyGuard.DTOs
         {
             public int PermissionId { get; set; }
             public string ActionName { get; set; } = string.Empty;
+            // The name the app checks, e.g. "ComplianceJob.Run". Sent so the frontend needs no name table of its own.
+            public string SystemName { get; set; } = string.Empty;
         }
 
        
@@ -43,8 +45,6 @@ namespace PrivacyGuard.DTOs
 
             public string SystemName { get; set; } = string.Empty;
 
-            // Kept for compatibility with older clients.
-            public string StstemName { get; set; } = string.Empty;
             public bool IsAssigned { get; set; } // True = Ticked, False = Unticked
 
             // Alias used by clients that call the checkbox state IsSelected.

@@ -115,7 +115,6 @@ namespace PrivacyGuard.Repositories
                 ModuleName = p.ModuleName,
                 ActionName = p.ActionName,
                 SystemName = p.SystemName,
-                StstemName = p.SystemName,
                 
                 IsAssigned = assignedPermissionIds.Contains(p.Id),
                 IsSelected = assignedPermissionIds.Contains(p.Id)

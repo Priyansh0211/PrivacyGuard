@@ -9,6 +9,8 @@ namespace PrivacyGuard.Interfaces.Services
     {
         Task<string> CreateGrievanceAsync(Guid userId, Guid orgId, CreateGrievanceDto dto);
         Task<List<GrievanceDetailDto>> GetAllGrievancesAsync(Guid orgId);
+        Task<PagedResult<GrievanceDetailDto>> GetGrievancesPageAsync(Guid orgId, string? search, string? status, string? severity, int? page, int? pageSize);
+        Task<GrievanceStatsDto> GetStatsAsync(Guid orgId);
         Task<List<GrievanceDetailDto>> GetMyGrievancesAsync(Guid userId, Guid orgId);
         Task<GrievanceDetailDto?> GetGrievanceDetailsAsync(Guid id,Guid userId , Guid orgId, bool isAdmin);
         Task<bool> AssignTicketAsync(Guid id, Guid orgId, Guid adminId);

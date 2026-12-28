@@ -133,6 +133,33 @@ namespace PrivacyGuard.Controllers
         }
 
         // API 5: Get Single Privacy Request Details for Admin
+        // POST /api/PrivacyRequest/{id}/compliance-job  body: { "targetDataSourceIds": [] } (optional)
+        // Erasure -> erasure job, Access/Portability -> data export job. The job starts as a dry run and still
+        // needs approval (ComplianceJob.Approve) like any other job. When it completes, the request becomes Fulfilled.
+        [HttpPost("{id:guid}/compliance-job")]
+        [HasPermission("ComplianceJob.Run")]
+        public async Task<IActionResult> StartComplianceJob(Guid id, [FromBody] StartComplianceJobFromRequestDto? body, CancellationToken ct)
+        {
+            if (!TryGetOrganizationId(out var orgId))
+                return Forbid();
+
+            Guid? userId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var u) ? u : null;
+
+            try
+            {
+                var job = await _service.StartComplianceJobAsync(id, orgId, userId, body?.TargetDataSourceIds, ct);
+                return Ok(job);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { message = ex.Message });
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+        }
+
         [HttpGet("{id:guid}/detail")]
         [HasPermission("PrivacyRequest.View")]
         public async Task<IActionResult> GetRequestDetail(Guid id)

@@ -10,6 +10,8 @@ namespace PrivacyGuard.Interfaces.Services
     {
         // UI Filters ke liye Controller ko support karne ke liye
         Task<IEnumerable<object>> GetFilteredRecordsAsync(Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate);
+        Task<PagedResult<object>> GetFilteredRecordsPageAsync(Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate, int? page, int? pageSize, string? search = null);
+        Task<ConsentStatsDto> GetStatsAsync(Guid organizationId, int months);
 
         Task<object?> GetConsentRecordByIdAsync(Guid consentRecordId, Guid organizationId);
         Task<IEnumerable<ConsentPurpose>> GetPurposesAsync(Guid organizationId);

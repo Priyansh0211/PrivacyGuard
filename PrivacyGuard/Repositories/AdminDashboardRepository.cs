@@ -36,38 +36,30 @@ namespace PrivacyGuard.Repositories
             // DPDP rule: Request 30 din mein poori honi chahiye. Hum 25 din pe 'Risk' dikhayenge.
             var riskThresholdDate = currentDate.AddDays(-25);
 
-            var allPendingRequests = await _dbContext.PrivacyRequests
-                .Where(p => p.OrganizationId == organizationId && p.Status == PrivacyRequestStatus.Submitted)
-                .ToListAsync();
+            // Counted in the database; the rows themselves are not needed.
+            var pendingQuery = _dbContext.PrivacyRequests
+                .Where(p => p.OrganizationId == organizationId && p.Status == PrivacyRequestStatus.Submitted);
 
-            var pendingRequestsCount = allPendingRequests.Count;
-            var slaRiskRequestsCount = allPendingRequests.Count(p => p.CreatedAt <= riskThresholdDate);
+            var pendingRequestsCount = await pendingQuery.CountAsync();
+            var slaRiskRequestsCount = await pendingQuery.CountAsync(p => p.CreatedAt <= riskThresholdDate);
 
             var totalBreaches = await _dbContext.DataBreachIncidents.CountAsync(b => b.OrganizationId == organizationId);
 
             // 3. Campaign Performance
-            var activeCampaigns = await _dbContext.Campaigns
+            // One query for all active campaigns (before: one query per campaign, loading every response).
+            var campaignPerformances = await _dbContext.Campaigns
+                .AsNoTracking()
                 .Where(c => c.OrganizationId == organizationId && c.Status == "Active")
-                .ToListAsync();
-
-            var campaignPerformances = new List<CampaignStatsDto>();
-
-            foreach (var campaign in activeCampaigns)
-            {
-                var responses = await _dbContext.CampaignResponses
-                    .Where(r => r.CampaignId == campaign.CampaignId)
-                    .ToListAsync();
-
-                campaignPerformances.Add(new CampaignStatsDto
+                .Select(c => new CampaignStatsDto
                 {
-                    CampaignId = campaign.CampaignId,
-                    Title = campaign.Title,
-                    TotalResponses = responses.Count,
-                    AcceptedCount = responses.Count(r => r.ResponseStatus == "Accepted"),
-                    RejectedCount = responses.Count(r => r.ResponseStatus == "Rejected"),
-                    CompletedCount = responses.Count(r => r.ResponseStatus == "Completed")
-                });
-            }
+                    CampaignId = c.CampaignId,
+                    Title = c.Title,
+                    TotalResponses = _dbContext.CampaignResponses.Count(r => r.CampaignId == c.CampaignId),
+                    AcceptedCount = _dbContext.CampaignResponses.Count(r => r.CampaignId == c.CampaignId && r.ResponseStatus == "Accepted"),
+                    RejectedCount = _dbContext.CampaignResponses.Count(r => r.CampaignId == c.CampaignId && r.ResponseStatus == "Rejected"),
+                    CompletedCount = _dbContext.CampaignResponses.Count(r => r.CampaignId == c.CampaignId && r.ResponseStatus == "Completed")
+                })
+                .ToListAsync();
 
             // 4. Recent Breaches (Aakhri 5 incidents)
             var recentBreaches = await _dbContext.DataBreachIncidents

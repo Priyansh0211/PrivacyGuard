@@ -25,6 +25,7 @@ namespace PrivacyGuard.Repositories
         public async Task<List<Grievance>> GetAllGrievancesAsync(Guid organizationId)
         {
             return await _context.Grievances
+                .AsNoTracking()
                 .Include(g => g.DataPrincipal)
                 .Where(g => g.OrganizationId == organizationId)
                 .OrderByDescending(g => g.CreatedAt)
@@ -32,6 +33,46 @@ namespace PrivacyGuard.Repositories
         }
 
  
+        public async Task<(List<Grievance> Rows, int TotalCount)> GetGrievancesPageAsync(
+            Guid organizationId, string? search, string? status, string? severity, int page, int pageSize)
+        {
+            var query = _context.Grievances.AsNoTracking().Where(g => g.OrganizationId == organizationId);
+
+            if (!string.IsNullOrWhiteSpace(status))
+            {
+                // "In Progress" may be stored as "InProgress".
+                var s = status.Trim();
+                var compact = s.Replace(" ", "");
+                query = query.Where(g => g.Status == s || g.Status == compact);
+            }
+            if (!string.IsNullOrWhiteSpace(severity))
+                query = query.Where(g => g.Severity == severity.Trim());
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var text = search.Trim();
+                query = query.Where(g => g.ReferenceId.Contains(text) || g.Subject.Contains(text));
+            }
+
+            var total = await query.CountAsync();
+            var rows = await query
+                .OrderByDescending(g => g.CreatedAt)
+                .ThenByDescending(g => g.Id)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .Include(g => g.DataPrincipal)
+                .ToListAsync();
+            return (rows, total);
+        }
+
+        public async Task<Dictionary<string, int>> GetStatusCountsAsync(Guid organizationId)
+        {
+            return await _context.Grievances.AsNoTracking()
+                .Where(g => g.OrganizationId == organizationId)
+                .GroupBy(g => g.Status)
+                .Select(x => new { Status = x.Key, Count = x.Count() })
+                .ToDictionaryAsync(x => x.Status ?? "", x => x.Count);
+        }
+
         public async Task<List<Grievance>> GetMyGrievancesAsync(Guid userId, Guid organizationId)
         {
             return await _context.Grievances
