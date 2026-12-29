@@ -31,19 +31,31 @@ namespace PrivacyGuard.Repositories
                 Details = l.TableName == "DataImports" ? l.NewValues : null
             });
 
-        public async Task<List<AuditLogDto>> GetLogsByOrganizationAsync(Guid organizationId)
+        // Branch users see what was done by people of their branch: staff in those units, or data principals
+        // in those units. Entries with no user (system jobs) and entries by people outside are left out for them.
+        private IQueryable<AuditLog> InBranch(IQueryable<AuditLog> query, BranchScope scope)
         {
-            return await ToRows(_context.AuditLogs
+            if (scope.IsWholeOrganization) return query;
+            var units = scope.UnitIds!;
+            return query.Where(log => log.UserId != null && (
+                _context.Users.Any(u => u.UserId == log.UserId && u.OrgUnitId != null && units.Contains(u.OrgUnitId.Value)) ||
+                _context.DataPrincipals.Any(dp => dp.DataPrincipalId == log.UserId && dp.OrgUnitId != null && units.Contains(dp.OrgUnitId.Value))));
+        }
+
+        public async Task<List<AuditLogDto>> GetLogsByOrganizationAsync(Guid organizationId, BranchScope scope)
+        {
+            return await ToRows(InBranch(_context.AuditLogs
                     .AsNoTracking()
-                    .Where(log => log.OrganizationId == organizationId)
-                    .OrderByDescending(log => log.SequenceNumber))
+                    .Where(log => log.OrganizationId == organizationId), scope)
+                    .OrderByDescending(log => log.SequenceNumber)
+                    .ThenByDescending(log => log.Id))
                 .ToListAsync();
         }
 
         public async Task<(List<AuditLogDto> Rows, int TotalCount)> SearchLogsAsync(
-            Guid organizationId, AuditLogQuery filter, int page, int pageSize, CancellationToken cancellationToken = default)
+            Guid organizationId, AuditLogQuery filter, int page, int pageSize, BranchScope scope, CancellationToken cancellationToken = default)
         {
-            var query = _context.AuditLogs.AsNoTracking().Where(log => log.OrganizationId == organizationId);
+            var query = InBranch(_context.AuditLogs.AsNoTracking().Where(log => log.OrganizationId == organizationId), scope);
 
             if (!string.IsNullOrWhiteSpace(filter.Action))
                 query = query.Where(log => log.ActionType == filter.Action);
@@ -83,11 +95,11 @@ namespace PrivacyGuard.Repositories
             return (rows, total);
         }
 
-        public async Task<List<AuditLogGroupRow>> GetLogGroupsAsync(Guid organizationId, CancellationToken cancellationToken = default)
+        public async Task<List<AuditLogGroupRow>> GetLogGroupsAsync(Guid organizationId, BranchScope scope, CancellationToken cancellationToken = default)
         {
-            return await _context.AuditLogs
+            return await InBranch(_context.AuditLogs
                 .AsNoTracking()
-                .Where(log => log.OrganizationId == organizationId)
+                .Where(log => log.OrganizationId == organizationId), scope)
                 .GroupBy(log => new { log.TableName, log.ActionType, log.Outcome })
                 .Select(g => new AuditLogGroupRow
                 {

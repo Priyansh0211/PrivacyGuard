@@ -39,6 +39,7 @@ namespace PrivacyGuard.Interfaces.Services
 
         Task<List<ComplianceJobResponse>> GetByOrganizationAsync(
             Guid organizationId,
+            BranchScope scope,
             ComplianceJobStatus? status = null,
             CancellationToken cancellationToken = default);
 
@@ -48,6 +49,7 @@ namespace PrivacyGuard.Interfaces.Services
             string? search,
             int? page,
             int? pageSize,
+            BranchScope scope,
             CancellationToken cancellationToken = default);
 
         Task<int> ProcessDueJobsAsync(

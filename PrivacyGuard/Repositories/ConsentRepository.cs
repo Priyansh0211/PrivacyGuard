@@ -22,9 +22,10 @@ namespace PrivacyGuard.Repositories
         // NAYA METHOD: UI Filters apply karne ke liye
         // NAYA METHOD: UI Filters apply karne ke liye (Permanent Fix with Enums)
         public async Task<IEnumerable<ConsentRecord>> GetFilteredRecordsAsync(
-            Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate)
+            Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate,
+            BranchScope scope)
         {
-            return await BuildFilteredQuery(organizationId, reference, status, purpose, channel, fromDate, toDate)
+            return await BuildFilteredQuery(organizationId, reference, status, purpose, channel, fromDate, toDate, scope)
                 .Include(c => c.ConsentDetails)
                 .ThenInclude(d => d.ConsentPurpose)
                 .AsSplitQuery()
@@ -35,11 +36,11 @@ namespace PrivacyGuard.Repositories
 
         public async Task<(List<ConsentRecord> Records, int TotalCount)> GetFilteredRecordsPageAsync(
             Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate,
-            int page, int pageSize, string? search = null)
+            int page, int pageSize, BranchScope scope, string? search = null)
         {
-            var query = BuildFilteredQuery(organizationId, reference, status, purpose, channel, fromDate, toDate);
+            var query = BuildFilteredQuery(organizationId, reference, status, purpose, channel, fromDate, toDate, scope);
 
-            // Free-text search box: reference, receipt, the person's id, or a purpose name.
+            // Free-text search box: reference, receipt, the person's id or reference code (e.g. a roll number), or a purpose name.
             if (!string.IsNullOrWhiteSpace(search))
             {
                 var text = search.Trim();
@@ -48,6 +49,7 @@ namespace PrivacyGuard.Repositories
                 else
                     query = query.Where(c => c.ReferenceNumber.Contains(text)
                         || c.ReceiptId.Contains(text)
+                        || _context.DataPrincipals.Any(dp => dp.DataPrincipalId == c.DataPrincipalId && dp.ReferenceId.Contains(text))
                         || c.ConsentDetails.Any(d => d.ConsentPurpose.ShortName.Contains(text)));
             }
 
@@ -66,9 +68,10 @@ namespace PrivacyGuard.Repositories
             return (records, total);
         }
 
-        public async Task<ConsentStatsDto> GetStatsAsync(Guid organizationId, DateTime firstMonthStartUtc, DateTime nowUtc)
+        public async Task<ConsentStatsDto> GetStatsAsync(Guid organizationId, DateTime firstMonthStartUtc, DateTime nowUtc,
+            BranchScope scope, int topPurposes)
         {
-            var records = _context.ConsentRecords.AsNoTracking().Where(c => c.OrganizationId == organizationId);
+            var records = InBranch(_context.ConsentRecords.AsNoTracking().Where(c => c.OrganizationId == organizationId), scope);
             var activeStatuses = new[] { ConsentStatus.Granted, ConsentStatus.PartiallyGranted };
 
             var total = await records.CountAsync();
@@ -93,6 +96,12 @@ namespace PrivacyGuard.Repositories
             // A purpose is "allowed" when the answer was Yes and it was not withdrawn or expired (same rule as the screen).
             var details = _context.ConsentDetails.AsNoTracking()
                 .Where(d => d.ConsentRecord.OrganizationId == organizationId);
+            if (!scope.IsWholeOrganization)
+            {
+                var units = scope.UnitIds!;
+                details = details.Where(d => _context.DataPrincipals.Any(dp => dp.DataPrincipalId == d.ConsentRecord.DataPrincipalId
+                    && dp.OrgUnitId != null && units.Contains(dp.OrgUnitId.Value)));
+            }
 
             var totals = await details
                 .GroupBy(d => d.ConsentPurposeId)
@@ -116,7 +125,7 @@ namespace PrivacyGuard.Repositories
             var allowedById = allowedCounts.ToDictionary(a => a.PurposeId, a => a.Count);
 
             // Versions of one purpose share a name, so they are added up under that name.
-            var purposeRows = totals
+            var allPurposeRows = totals
                 .GroupBy(t => names.TryGetValue(t.PurposeId, out var n) && !string.IsNullOrWhiteSpace(n) ? n : "Purpose")
                 .Select(g => new ConsentPurposeStatDto
                 {
@@ -125,10 +134,16 @@ namespace PrivacyGuard.Repositories
                     Allowed = g.Sum(t => allowedById.TryGetValue(t.PurposeId, out var a) ? a : 0)
                 })
                 .OrderByDescending(p => p.Total)
-                .Take(6)
+                .ThenBy(p => p.Name)
                 .ToList();
+            // topPurposes = 0: every purpose. Otherwise the biggest ones (the dashboard asks for 6).
+            var purposeRows = topPurposes > 0 ? allPurposeRows.Take(topPurposes).ToList() : allPurposeRows;
 
-            var stats = new ConsentStatsDto { Total = total, Active = active, Withdrawn = withdrawn, ExpiredOrDeclined = expiredOrDeclined, Purposes = purposeRows };
+            var stats = new ConsentStatsDto
+            {
+                Total = total, Active = active, Withdrawn = withdrawn, ExpiredOrDeclined = expiredOrDeclined,
+                Purposes = purposeRows, PurposeCount = allPurposeRows.Count
+            };
             for (var m = firstMonthStartUtc; m <= nowUtc; m = m.AddMonths(1))
             {
                 var row = monthRows.FirstOrDefault(r => r.Year == m.Year && r.Month == m.Month);
@@ -137,12 +152,23 @@ namespace PrivacyGuard.Repositories
             return stats;
         }
 
-        private IQueryable<ConsentRecord> BuildFilteredQuery(
-            Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate)
+        // Branch users see only records of people in their branch (the person's org unit). People with no unit
+        // are left out for them, the same rule as the data principal list.
+        private IQueryable<ConsentRecord> InBranch(IQueryable<ConsentRecord> query, BranchScope scope)
         {
-            var query = _context.ConsentRecords
+            if (scope.IsWholeOrganization) return query;
+            var units = scope.UnitIds!;
+            return query.Where(c => _context.DataPrincipals.Any(dp => dp.DataPrincipalId == c.DataPrincipalId
+                && dp.OrgUnitId != null && units.Contains(dp.OrgUnitId.Value)));
+        }
+
+        private IQueryable<ConsentRecord> BuildFilteredQuery(
+            Guid organizationId, string? reference, string? status, string? purpose, string? channel, DateTime? fromDate, DateTime? toDate,
+            BranchScope scope)
+        {
+            var query = InBranch(_context.ConsentRecords
                 .AsNoTracking()
-                .Where(c => c.OrganizationId == organizationId);
+                .Where(c => c.OrganizationId == organizationId), scope);
 
             if (!string.IsNullOrEmpty(reference))
             {

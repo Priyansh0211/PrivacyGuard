@@ -23,6 +23,7 @@ namespace PrivacyGuard.Interfaces.Repositories
 
         Task<List<ComplianceJob>> GetByOrganizationAsync(
             Guid organizationId,
+            BranchScope scope,
             ComplianceJobStatus? status = null,
             CancellationToken cancellationToken = default);
 
@@ -33,6 +34,7 @@ namespace PrivacyGuard.Interfaces.Repositories
             string? search,
             int page,
             int pageSize,
+            BranchScope scope,
             CancellationToken cancellationToken = default);
 
         // Atomic claim: sirf ek job, UPDLOCK/READPAST ke saath. Expire hua Running lease bhi wapas uthta hai.
@@ -79,9 +81,7 @@ namespace PrivacyGuard.Interfaces.Repositories
         Task<ComplianceJobStep?> GetStepWithJobAsync(Guid stepId, Guid organizationId, CancellationToken cancellationToken = default);
 
         Task<(List<ErasureTaskListItem> Rows, int TotalCount)> GetErasureTasksPageAsync(
-            Guid organizationId, bool openOnly, int page, int pageSize, CancellationToken cancellationToken = default, Guid? stepId = null);
-
-        Task<int> CountOpenErasureTasksAsync(Guid organizationId, CancellationToken cancellationToken = default);
+            Guid organizationId, bool openOnly, int page, int pageSize, BranchScope scope, CancellationToken cancellationToken = default, Guid? stepId = null);
 
         /// <summary>A job waiting for owners goes back to the queue, so the worker finishes it (status, request, certificate).</summary>
         Task RequeueAfterManualTaskAsync(Guid jobId, Guid organizationId, CancellationToken cancellationToken = default);

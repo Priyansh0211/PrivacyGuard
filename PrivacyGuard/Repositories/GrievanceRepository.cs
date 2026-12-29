@@ -1,5 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using PrivacyGuard.Data;
+using PrivacyGuard.DTOs;
 using PrivacyGuard.Interfaces.Repositories;
 using PrivacyGuard.Models;
 using System;
@@ -22,21 +23,31 @@ namespace PrivacyGuard.Repositories
         }
 
         // Admin ke liye (Saari tickets)
-        public async Task<List<Grievance>> GetAllGrievancesAsync(Guid organizationId)
+        // Branch users see grievances of people in their branch (the person's org unit).
+        private IQueryable<Grievance> InBranch(IQueryable<Grievance> query, BranchScope scope)
         {
-            return await _context.Grievances
+            if (scope.IsWholeOrganization) return query;
+            var units = scope.UnitIds!;
+            return query.Where(g => _context.DataPrincipals.Any(dp => dp.DataPrincipalId == g.DataPrincipalId
+                && dp.OrgUnitId != null && units.Contains(dp.OrgUnitId.Value)));
+        }
+
+        public async Task<List<Grievance>> GetAllGrievancesAsync(Guid organizationId, BranchScope scope)
+        {
+            return await InBranch(_context.Grievances
                 .AsNoTracking()
                 .Include(g => g.DataPrincipal)
-                .Where(g => g.OrganizationId == organizationId)
+                .Where(g => g.OrganizationId == organizationId), scope)
                 .OrderByDescending(g => g.CreatedAt)
+                .ThenByDescending(g => g.Id)
                 .ToListAsync();
         }
 
  
         public async Task<(List<Grievance> Rows, int TotalCount)> GetGrievancesPageAsync(
-            Guid organizationId, string? search, string? status, string? severity, int page, int pageSize)
+            Guid organizationId, string? search, string? status, string? severity, int page, int pageSize, BranchScope scope)
         {
-            var query = _context.Grievances.AsNoTracking().Where(g => g.OrganizationId == organizationId);
+            var query = InBranch(_context.Grievances.AsNoTracking().Where(g => g.OrganizationId == organizationId), scope);
 
             if (!string.IsNullOrWhiteSpace(status))
             {
@@ -50,7 +61,9 @@ namespace PrivacyGuard.Repositories
             if (!string.IsNullOrWhiteSpace(search))
             {
                 var text = search.Trim();
-                query = query.Where(g => g.ReferenceId.Contains(text) || g.Subject.Contains(text));
+                // Ticket number, subject, or the person's reference code (e.g. roll number).
+                query = query.Where(g => g.ReferenceId.Contains(text) || g.Subject.Contains(text)
+                    || (g.DataPrincipal != null && g.DataPrincipal.ReferenceId.Contains(text)));
             }
 
             var total = await query.CountAsync();
@@ -64,10 +77,10 @@ namespace PrivacyGuard.Repositories
             return (rows, total);
         }
 
-        public async Task<Dictionary<string, int>> GetStatusCountsAsync(Guid organizationId)
+        public async Task<Dictionary<string, int>> GetStatusCountsAsync(Guid organizationId, BranchScope scope)
         {
-            return await _context.Grievances.AsNoTracking()
-                .Where(g => g.OrganizationId == organizationId)
+            return await InBranch(_context.Grievances.AsNoTracking()
+                .Where(g => g.OrganizationId == organizationId), scope)
                 .GroupBy(g => g.Status)
                 .Select(x => new { Status = x.Key, Count = x.Count() })
                 .ToDictionaryAsync(x => x.Status ?? "", x => x.Count);

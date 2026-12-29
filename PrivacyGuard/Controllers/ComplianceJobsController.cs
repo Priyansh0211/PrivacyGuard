@@ -18,10 +18,13 @@ namespace PrivacyGuard.Controllers
         private readonly IErasureCertificateService _certificates;
         private readonly IAuditService _auditService;
         private readonly ILogger<ComplianceJobsController> _logger;
+        private readonly IAccessScopeService _scope;
 
         public ComplianceJobsController(IComplianceJobService jobService, IDsarExportService dsarExport,
-            IErasureCertificateService certificates, IAuditService auditService, ILogger<ComplianceJobsController> logger)
+            IErasureCertificateService certificates, IAuditService auditService, ILogger<ComplianceJobsController> logger,
+            IAccessScopeService scope)
         {
+            _scope = scope;
             _jobService = jobService;
             _dsarExport = dsarExport;
             _certificates = certificates;
@@ -65,6 +68,10 @@ namespace PrivacyGuard.Controllers
             return true;
         }
 
+        // Branch users work only on jobs of people in their branch (404 for others, as if the job were not there).
+        private async Task<bool> MaySeeJobAsync(Guid orgId, Guid jobId, CancellationToken ct) =>
+            await _scope.CanSeeAsync(orgId, await _scope.GetBranchScopeAsync(User), ScopedRecordKind.ComplianceJob, jobId, ct);
+
         [HttpGet]
         [HasPermission("ComplianceJob.View")]
         public async Task<IActionResult> GetAll(
@@ -77,11 +84,12 @@ namespace PrivacyGuard.Controllers
             if (!TryGetContext(out var orgId, out _))
                 return BadRequest(new { message = "OrganizationId claim missing in token." });
 
+            var scope = await _scope.GetBranchScopeAsync(User);
             // With ?page= one page comes back: { items, totalCount, page, pageSize, totalPages }.
             if (page.HasValue)
-                return Ok(await _jobService.GetPageByOrganizationAsync(orgId, status, search, page, pageSize, ct));
+                return Ok(await _jobService.GetPageByOrganizationAsync(orgId, status, search, page, pageSize, scope, ct));
 
-            var jobs = await _jobService.GetByOrganizationAsync(orgId, status, ct);
+            var jobs = await _jobService.GetByOrganizationAsync(orgId, scope, status, ct);
             return Ok(jobs);
         }
 
@@ -92,6 +100,8 @@ namespace PrivacyGuard.Controllers
             if (!TryGetContext(out var orgId, out _))
                 return BadRequest(new { message = "OrganizationId claim missing in token." });
 
+            if (!await MaySeeJobAsync(orgId, id, ct))
+                return NotFound();
             var job = await _jobService.GetByIdAsync(id, orgId, ct);
             return job == null ? NotFound() : Ok(job);
         }
@@ -102,6 +112,20 @@ namespace PrivacyGuard.Controllers
         {
             if (!TryGetContext(out var orgId, out var userId))
                 return BadRequest(new { message = "OrganizationId claim missing in token." });
+
+            // A branch user may start a job only for a person (or a request) of their own branch.
+            var scope = await _scope.GetBranchScopeAsync(User);
+            if (!scope.IsWholeOrganization)
+            {
+                if (request.DataPrincipalId == null && request.SourceRequestId == null)
+                    return BadRequest(new { message = "Only organisation-wide users (Admin, DPO) can start a job that is not for one person." });
+                if (request.DataPrincipalId.HasValue
+                    && !await _scope.CanSeeAsync(orgId, scope, ScopedRecordKind.DataPrincipal, request.DataPrincipalId.Value, ct))
+                    return NotFound(new { message = "Data principal not found." });
+                if (request.SourceRequestId.HasValue
+                    && !await _scope.CanSeeAsync(orgId, scope, ScopedRecordKind.PrivacyRequest, request.SourceRequestId.Value, ct))
+                    return NotFound(new { message = "Privacy request not found." });
+            }
 
             try
             {
@@ -125,6 +149,8 @@ namespace PrivacyGuard.Controllers
             if (!TryGetContext(out var orgId, out var userId) || !userId.HasValue)
                 return BadRequest(new { message = "Valid UserId and OrganizationId claims are required." });
 
+            if (!await MaySeeJobAsync(orgId, id, ct))
+                return NotFound();
             try
             {
                 var job = await _jobService.ApproveAndQueueAsync(id, orgId, userId.Value, ct);
@@ -143,6 +169,8 @@ namespace PrivacyGuard.Controllers
             if (!TryGetContext(out var orgId, out _))
                 return BadRequest(new { message = "OrganizationId claim missing in token." });
 
+            if (!await MaySeeJobAsync(orgId, id, ct))
+                return NotFound();
             try
             {
                 var job = await _jobService.CancelAsync(id, orgId, ct);
@@ -161,6 +189,8 @@ namespace PrivacyGuard.Controllers
             if (!TryGetContext(out var orgId, out _))
                 return BadRequest(new { message = "OrganizationId claim missing in token." });
 
+            if (!await MaySeeJobAsync(orgId, id, ct))
+                return NotFound();
             try
             {
                 var job = await _jobService.RetryAsync(id, orgId, ct);
@@ -183,6 +213,8 @@ namespace PrivacyGuard.Controllers
             if (!TryGetContext(out var orgId, out var userId))
                 return BadRequest(new { message = "OrganizationId claim missing in token." });
 
+            if (!await MaySeeJobAsync(orgId, id, ct))
+                return NotFound();
             try
             {
                 var file = await _dsarExport.BuildDownloadAsync(orgId, id, ct);
@@ -218,6 +250,8 @@ namespace PrivacyGuard.Controllers
             if (!TryGetContext(out var orgId, out var userId))
                 return BadRequest(new { message = "OrganizationId claim missing in token." });
 
+            if (!await MaySeeJobAsync(orgId, id, ct))
+                return NotFound();
             try
             {
                 var file = await _certificates.BuildAsync(orgId, id, ct);

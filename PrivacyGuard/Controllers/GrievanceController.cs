@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
+using PrivacyGuard.Models;
 using System;
 using System.Security.Claims;
 using System.Threading.Tasks;
@@ -16,12 +17,20 @@ namespace PrivacyGuard.Controllers
     {
         private readonly IGrievanceService _grievanceService;
         private readonly IBreachService _breachService;
+        private readonly IAccessScopeService _scope;
 
-        public GrievanceController(IGrievanceService grievanceService, IBreachService breachService)
+        public GrievanceController(IGrievanceService grievanceService, IBreachService breachService, IAccessScopeService scope)
         {
             _grievanceService = grievanceService;
             _breachService = breachService;
+            _scope = scope;
         }
+
+        // Staff in a branch work only on grievances of people in their branch. A data principal is checked
+        // by ownership in the service instead.
+        private async Task<bool> StaffMaySeeAsync(Guid orgId, Guid grievanceId) =>
+            User.FindFirstValue("UserType") == "DataPrincipal"
+            || await _scope.CanSeeAsync(orgId, await _scope.GetBranchScopeAsync(User), ScopedRecordKind.Grievance, grievanceId);
 
         private (bool isValid, Guid userId, Guid orgId) GetUserClaims()
         {
@@ -48,6 +57,7 @@ namespace PrivacyGuard.Controllers
             if (userType is not ("InternalUser" or "DataPrincipal")) return Unauthorized();
 
             bool isAdmin = userType == "InternalUser" && IsAdminUser();
+            if (!await StaffMaySeeAsync(claims.orgId, id)) return NotFound(new { message = "Grievance not found." });
 
             var result = await _grievanceService.GetGrievanceDetailsAsync(id, claims.userId ,claims.orgId, IsAdminUser());
             if (result == null) return NotFound(new { message = "Grievance not found." });
@@ -85,12 +95,13 @@ namespace PrivacyGuard.Controllers
         {
             var claims = GetUserClaims();
             if (!claims.isValid) return Unauthorized();
+            var scope = await _scope.GetBranchScopeAsync(User);
 
             // With ?page= one page comes back: { items, totalCount, page, pageSize, totalPages }.
             if (page.HasValue)
-                return Ok(await _grievanceService.GetGrievancesPageAsync(claims.orgId, search, status, severity, page, pageSize));
+                return Ok(await _grievanceService.GetGrievancesPageAsync(claims.orgId, search, status, severity, page, pageSize, scope));
 
-            var grievances = await _grievanceService.GetAllGrievancesAsync(claims.orgId);
+            var grievances = await _grievanceService.GetAllGrievancesAsync(claims.orgId, scope);
             return Ok(grievances);
         }
 
@@ -102,7 +113,7 @@ namespace PrivacyGuard.Controllers
             var claims = GetUserClaims();
             if (!claims.isValid) return Unauthorized();
 
-            return Ok(await _grievanceService.GetStatsAsync(claims.orgId));
+            return Ok(await _grievanceService.GetStatsAsync(claims.orgId, await _scope.GetBranchScopeAsync(User)));
         }
 
         // 🚨 4. Get MY Tickets (For Data Principal)
@@ -124,6 +135,7 @@ namespace PrivacyGuard.Controllers
             var claims = GetUserClaims();
             if (!claims.isValid) return Unauthorized();
 
+            if (!await StaffMaySeeAsync(claims.orgId, id)) return NotFound(new { message = "Grievance not found." });
             var success = await _grievanceService.AssignTicketAsync(id, claims.orgId, claims.userId);
             if (!success) return NotFound(new { message = "Grievance not found." });
             return Ok(new { message = "Ticket assigned successfully and is now In Progress." });
@@ -137,6 +149,7 @@ namespace PrivacyGuard.Controllers
             var claims = GetUserClaims();
             if (!claims.isValid) return Unauthorized();
 
+            if (!await StaffMaySeeAsync(claims.orgId, id)) return NotFound(new { message = "Grievance not found." });
             try
             {
                 var success = await _grievanceService.ResolveGrievanceAsync(id, claims.orgId, claims.userId);
@@ -161,6 +174,7 @@ namespace PrivacyGuard.Controllers
 
             bool isAdmin = userType == "InternalUser" && IsAdminUser();
             var isDataPrincipal = userType == "DataPrincipal";
+            if (!await StaffMaySeeAsync(claims.orgId, id)) return NotFound(new { message = "Grievance not found." });
             var success = await _grievanceService.AddReplyAsync(id, claims.userId, isDataPrincipal, claims.orgId, dto, isAdmin);
 
             if (!success) return NotFound(new { message = "Grievance not found." });
@@ -175,6 +189,7 @@ namespace PrivacyGuard.Controllers
             var claims = GetUserClaims();
             if (!claims.isValid) return Unauthorized();
 
+            if (!await StaffMaySeeAsync(claims.orgId, id)) return BadRequest(new { message = "Error: Grievance not found." });
             var result = await _breachService.EscalateGrievanceToBreachAsync(id, claims.userId, claims.orgId, dto);
 
             if (result.StartsWith("Error")) return BadRequest(new { message = result });

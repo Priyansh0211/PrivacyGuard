@@ -60,8 +60,12 @@ namespace PrivacyGuard.Services
             if (failed != null) await RecordFinishedSafelyAsync(failed, cancellationToken);
         }
 
-        public Task<List<IngestionJobInfo>> GetRecentJobsAsync(Guid organizationId, int take, CancellationToken cancellationToken) =>
-            _jobs.GetRecentJobsAsync(organizationId, take, cancellationToken);
+        public Task<List<IngestionJobInfo>> GetRecentJobsAsync(Guid organizationId, int take, BranchScope scope, CancellationToken cancellationToken) =>
+            _jobs.GetRecentJobsAsync(organizationId, take, scope, cancellationToken);
+
+        public Task<(int Count, List<IngestionJobInfo> Rows)> GetProblemJobsAsync(Guid organizationId, BranchScope scope,
+            DateTime sinceUtc, int take, CancellationToken cancellationToken) =>
+            _jobs.GetProblemJobsAsync(organizationId, scope, sinceUtc, take, cancellationToken);
 
         public Task<bool> HasRunningJobForDataSourceAsync(Guid dataSourceId, CancellationToken cancellationToken) =>
             _jobs.HasRunningJobForDataSourceAsync(dataSourceId, cancellationToken);

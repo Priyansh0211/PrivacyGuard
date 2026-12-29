@@ -23,7 +23,6 @@ namespace PrivacyGuard.Services
         private readonly INotificationService _notifications;
         private readonly ILogger<MappingVersionService> _logger;
         private readonly bool _enforce;
-        private readonly bool _allowSelfApproval;
 
         public MappingVersionService(
             IMappingVersionRepository versions,
@@ -46,8 +45,7 @@ namespace PrivacyGuard.Services
             _logger = logger;
             _enforce = configuration.GetValue<bool?>("MappingApproval:Enforce") ?? true;
             // Do aankhon ka niyam hamesha laagu: jisne version submit kiya wo approve nahi karega.
-            // (Pehle "MappingApproval:AllowSelfApproval" se band ho sakta tha; ab wo setting nahi padhi jaati.)
-            _allowSelfApproval = false;
+            // (Pehle "MappingApproval:AllowSelfApproval" se band ho sakta tha; wo setting ab hai hi nahi.)
         }
 
         public bool IsApprovalRequired(DataSourceDbType dbType) =>
@@ -100,7 +98,7 @@ namespace PrivacyGuard.Services
                 v.DataSource?.SourceName ?? "(unknown source)",
                 v.DataSource?.DbType ?? DataSourceDbType.Internal,
                 names.GetValueOrDefault(v.SubmittedByUserId),
-                _allowSelfApproval || v.SubmittedByUserId != currentUserId)).ToList();
+                v.SubmittedByUserId != currentUserId)).ToList();
         }
 
         public async Task<MappingVersionDetail?> GetAsync(
@@ -240,7 +238,7 @@ namespace PrivacyGuard.Services
             if (version.Status != MappingVersionStatus.PendingApproval)
                 throw new InvalidOperationException("Only a version that is waiting for approval can be approved.");
 
-            if (!_allowSelfApproval && version.SubmittedByUserId == approverUserId)
+            if (version.SubmittedByUserId == approverUserId)
                 throw new InvalidOperationException(
                     "The person who submitted a mapping version cannot approve it. Ask the DPO or another approver.");
 
@@ -329,8 +327,8 @@ namespace PrivacyGuard.Services
                 await _notifications.NotifyUsersWithPermissionAsync(
                     version.OrganizationId,
                     "Mapping.Approve",
-                    // With self-approval on, the submitter may be the approver too, so they are not left out.
-                    _allowSelfApproval ? null : submitterUserId,
+                    // The submitter cannot approve, so they are not asked to.
+                    submitterUserId,
                     new NotificationContent(
                         NotificationType.MappingApprovalRequested,
                         "Mapping approval requested",
