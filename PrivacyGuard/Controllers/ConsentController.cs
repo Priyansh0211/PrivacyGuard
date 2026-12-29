@@ -3,7 +3,6 @@ using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
-using PrivacyGuard.Services;
 using PrivacyGuard.Models;
 using System;
 using System.Linq;
@@ -24,6 +23,14 @@ namespace PrivacyGuard.Controllers
         public ConsentController(IConsentService consentService, IAccessScopeService scope , PolicyDecisionService policyDecisionService)
         {
             _consentService = consentService;
+        private readonly IPolicyDecisionService _policyDecisionService;
+        private readonly IAccessScopeService _scope;
+
+        public ConsentController(IConsentService consentService, IPolicyDecisionService policyDecisionService,
+            IAccessScopeService scope)
+        {
+            _consentService = consentService;
+            _policyDecisionService = policyDecisionService;
             _scope = scope;
             _policyDecisionService = policyDecisionService;
         }
