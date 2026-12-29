@@ -19,17 +19,13 @@ namespace PrivacyGuard.Controllers
     {
         private readonly IConsentService _consentService;
         private readonly PolicyDecisionService _policyDecisionService;
-
-        public ConsentController(IConsentService consentService, PolicyDecisionService policyDecisionService)
-        {
-            _consentService = consentService;
-            _policyDecisionService = policyDecisionService;
         private readonly IAccessScopeService _scope;
 
-        public ConsentController(IConsentService consentService, IAccessScopeService scope)
+        public ConsentController(IConsentService consentService, IAccessScopeService scope , PolicyDecisionService policyDecisionService)
         {
             _consentService = consentService;
             _scope = scope;
+            _policyDecisionService = policyDecisionService;
         }
 
         // Staff in a branch see only people of their branch. A data principal is checked by ownership instead.

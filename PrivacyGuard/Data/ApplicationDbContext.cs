@@ -310,6 +310,12 @@ namespace PrivacyGuard.Data
         public DbSet<IngestionJobRecord> IngestionJobRecords { get; set; }
         public DbSet<PolicyEvaluationLog> PolicyEvaluationLogs { get; set; }
         public DbSet<ConsentWithdrawalDispatch> ConsentWithdrawalDispatches { get; set; }
+        // Vendor and Third-Party Processor Governance
+        public DbSet<VendorRiskAssessment> VendorRiskAssessments { get; set; }
+        public DbSet<SubProcessor> SubProcessors { get; set; }
+        public DbSet<VendorContract> VendorContracts { get; set; }
+        public DbSet<VendorReview> VendorReviews { get; set; }
+        public DbSet<VendorOffboarding> VendorOffboardings { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -610,6 +616,25 @@ namespace PrivacyGuard.Data
             modelBuilder.Entity<ConsentWithdrawalDispatch>()
                 .HasIndex(d => new { d.OrganizationId, d.ConsentRecordId });
 
+            // Vendor & Third-Party Processor Governance indexes
+            modelBuilder.Entity<DataProcessor>()
+                .HasIndex(p => new { p.OrganizationId, p.LifecycleStatus });
+
+            modelBuilder.Entity<VendorRiskAssessment>()
+                .HasIndex(a => new { a.OrganizationId, a.DataProcessorId, a.Status });
+
+            modelBuilder.Entity<SubProcessor>()
+                .HasIndex(sp => new { sp.OrganizationId, sp.ParentDataProcessorId });
+
+            modelBuilder.Entity<VendorContract>()
+                .HasIndex(vc => new { vc.OrganizationId, vc.Status, vc.ExpiryDateUtc });
+
+            modelBuilder.Entity<VendorReview>()
+                .HasIndex(vr => new { vr.OrganizationId, vr.Status, vr.ScheduledDateUtc });
+
+            modelBuilder.Entity<VendorOffboarding>()
+                .HasIndex(vo => new { vo.OrganizationId, vo.DataProcessorId, vo.Status });
+
         }
 
         public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
@@ -789,6 +814,12 @@ namespace PrivacyGuard.Data
                         ComplianceJobStep stepEntity => stepEntity.OrganizationId,
                         ProviderCredential credentialEntity => credentialEntity.OrganizationId,
                         IngestionJobRecord jobRecordEntity => jobRecordEntity.OrganizationId,
+                        DataProcessor dpProcEntity => dpProcEntity.OrganizationId,
+                        VendorRiskAssessment vraEntity => vraEntity.OrganizationId,
+                        SubProcessor subProcEntity => subProcEntity.OrganizationId,
+                        VendorContract vcEntity => vcEntity.OrganizationId,
+                        VendorReview vrEntity => vrEntity.OrganizationId,
+                        VendorOffboarding voEntity => voEntity.OrganizationId,
                         _ => null
                     };
                 }
