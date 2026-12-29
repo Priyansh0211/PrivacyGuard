@@ -299,6 +299,10 @@ builder.Services.AddScoped<PolicyDecisionService>();
 builder.Services.AddScoped<ConsentWithdrawalOrchestrator>();
 builder.Services.AddHostedService<WithdrawalOrchestrationBackgroundService>();
 
+builder.Services.AddScoped<IVendorGovernanceRepository, VendorGovernanceRepository>();
+builder.Services.AddScoped<IVendorGovernanceService, VendorGovernanceService>();
+builder.Services.AddHostedService<VendorContractAlertBackgroundService>();
+
 // 5. Configure CORS
 var allowedOrigins = builder.Configuration
     .GetSection("CorsSettings:AllowedOrigins")
