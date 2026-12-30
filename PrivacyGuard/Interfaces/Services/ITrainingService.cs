@@ -32,5 +32,49 @@ namespace PrivacyGuard.Interfaces.Services
             Guid courseId,
             Guid organizationId,
             CancellationToken ct = default);
+
+        // TRAINING ASSIGNMENT MANAGEMENT
+        Task<TrainingAssignmentResultDto> AssignCourseAsync(
+            Guid courseId,
+            AssignTrainingCourseDto request,
+            Guid organizationId,
+            Guid assignedByUserId,
+            CancellationToken ct = default);
+        Task<List<TrainingAssignmentItemDto>?> GetCourseAssignmentsAsync(
+            Guid courseId,
+            Guid organizationId,
+            CancellationToken ct = default);
+
+        // =====================================
+        // TRAINING PROGRESS MANAGEMENT
+        // =====================================
+
+        // 1. Start Training
+        Task<TrainingProgressResponseDto?> StartTrainingAsync(
+            Guid assignmentId,
+            Guid organizationId,
+            Guid userId,
+            CancellationToken ct = default);
+
+        // 2. Update Training Progress
+        Task<TrainingProgressResponseDto?> UpdateProgressAsync(
+            Guid assignmentId,
+            UpdateTrainingProgressDto request,
+            Guid organizationId,
+            Guid userId,
+            CancellationToken ct = default);
+
+        // 3. Complete Training
+        Task<TrainingProgressResponseDto?> CompleteTrainingAsync(
+            Guid assignmentId,
+            Guid organizationId,
+            Guid userId,
+            CancellationToken ct = default);
+
+        // 4. Get My Training Assignments
+        Task<List<MyTrainingAssignmentDto>> GetMyAssignmentsAsync(
+            Guid organizationId,
+            Guid userId,
+            CancellationToken ct = default);
     }
 }

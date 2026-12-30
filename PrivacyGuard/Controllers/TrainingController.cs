@@ -1,5 +1,4 @@
-﻿
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using PrivacyGuard.DTOs;
@@ -99,12 +98,8 @@ namespace PrivacyGuard.Controllers
                     HttpContext.TraceIdentifier);
             }
         }
-
-
-        // ==========================================
         // 2. GET TRAINING COURSE BY ID
         // GET: api/Training/getbyid/{id}
-        // ==========================================
 
         [HttpGet("getbyid/{id:guid}")]
         [HasPermission("Training.View")]
@@ -160,12 +155,8 @@ namespace PrivacyGuard.Controllers
                     id);
             }
         }
-
-
-        // ==========================================
         // 3. CREATE TRAINING COURSE
         // POST: api/Training/create
-        // ==========================================
 
         [HttpPost("create")]
         [HasPermission("Training.Manage")]
@@ -235,12 +226,8 @@ namespace PrivacyGuard.Controllers
                     HttpContext.TraceIdentifier);
             }
         }
-
-
-        // ==========================================
         // 4. UPDATE TRAINING COURSE
         // PUT: api/Training/update/{id}
-        // ==========================================
 
         [HttpPut("update/{id:guid}")]
         [HasPermission("Training.Manage")]
@@ -316,14 +303,11 @@ namespace PrivacyGuard.Controllers
                     id);
             }
         }
-        // ==========================================
         // 5. PUBLISH TRAINING COURSE
         // POST: api/Training/publish/{id}
-        // ==========================================
 
         [HttpPost("publish/{id:guid}")]
         [HasPermission("Training.Manage")]
-
         public async Task<IActionResult> Publish(
             Guid id,
             CancellationToken ct = default)
@@ -379,5 +363,414 @@ namespace PrivacyGuard.Controllers
                     id);
             }
         }
+        // 6. ASSIGN TRAINING COURSE
+        // POST: api/Training/assign/{courseId}
+
+        [HttpPost("assign/{courseId:guid}")]
+        [HasPermission("Training.Manage")]
+
+        public async Task<IActionResult> AssignCourse(
+            Guid courseId,
+            [FromBody] AssignTrainingCourseDto request,
+            CancellationToken ct = default)
+        {
+            try
+            {
+                if (!TryGetContext(out var orgId, out var userId))
+                    return Unauthorized(new
+                    {
+                        message = "Organization or user context missing."
+                    });
+
+                var result = await _trainingService.AssignCourseAsync(
+                    courseId,
+                    request,
+                    orgId,
+                    userId,
+                    ct);
+
+                return Ok(new
+                {
+                    message = "Training course assigned successfully.",
+                    data = result
+                });
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(403, new { message = ex.Message });
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
+            catch (DbUpdateException ex)
+            {
+                _logger.LogError(ex,
+                    "Database error assigning training course {CourseId}.", courseId);
+
+                return Conflict(new
+                {
+                    message = "Assignment could not be saved. Check for duplicate assignments."
+                });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Error assigning training course {CourseId}.", courseId);
+
+                return StatusCode(500, new
+                {
+                    message = "An error occurred while assigning training.",
+                    traceId = HttpContext.TraceIdentifier
+                });
+            }
+            finally
+            {
+                _logger.LogInformation(
+                    "AssignCourse request completed. CourseId: {CourseId}",
+                    courseId);
+            }
+        }
+
+        // 7. GET COURSE ASSIGNMENTS
+        // GET: api/Training/assignments/{courseId}
+
+        [HttpGet("assignments/{courseId:guid}")]
+        [HasPermission("Training.View")]
+
+        public async Task<IActionResult> GetCourseAssignments(Guid courseId,CancellationToken ct = default)
+        {
+            try
+            {
+                if (!TryGetContext(out var orgId, out _))
+                    return Unauthorized(new
+                    {
+                        message = "Organization or user context missing."
+                    });
+
+                var assignments =
+                    await _trainingService.GetCourseAssignmentsAsync(
+                        courseId,
+                        orgId,
+                        ct);
+
+                if (assignments == null)
+                    return NotFound(new
+                    {
+                        message = "Training course not found."
+                    });
+
+                return Ok(new
+                {
+                    message = "Course assignments retrieved successfully.",
+                    totalCount = assignments.Count,
+                    data = assignments
+                });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Error retrieving assignments for course {CourseId}.",
+                    courseId);
+
+                return StatusCode(500, new
+                {
+                    message = "An error occurred while retrieving course assignments.",
+                    traceId = HttpContext.TraceIdentifier
+                });
+            }
+            finally
+            {
+                _logger.LogInformation(
+                    "GetCourseAssignments request completed. CourseId: {CourseId}",
+                    courseId);
+            }
+        }
+
+        // ==========================================
+        // 8. START TRAINING
+        // POST: api/Training/start/{assignmentId}
+        // ==========================================
+
+        [HttpPost("start/{assignmentId:guid}")]
+
+        public async Task<IActionResult> StartTraining(
+            Guid assignmentId,
+            CancellationToken ct = default)
+        {
+            try
+            {
+                if (!TryGetContext(out var orgId, out var userId))
+                    return Unauthorized(new
+                    {
+                        message = "Organization or user context missing."
+                    });
+
+                var result = await _trainingService.StartTrainingAsync(
+                    assignmentId,
+                    orgId,
+                    userId,
+                    ct);
+
+                if (result == null)
+                    return NotFound(new
+                    {
+                        message = "Training assignment not found."
+                    });
+
+                return Ok(new
+                {
+                    message = "Training started successfully.",
+                    data = result
+                });
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Error starting training assignment {AssignmentId}.",
+                    assignmentId);
+
+                return StatusCode(500, new
+                {
+                    message = "An error occurred while starting training.",
+                    traceId = HttpContext.TraceIdentifier
+                });
+            }
+            finally
+            {
+                _logger.LogInformation(
+                    "StartTraining request completed. AssignmentId: {AssignmentId}",
+                    assignmentId);
+            }
+        }
+
+
+        // ==========================================
+        // 9. UPDATE TRAINING PROGRESS
+        // PUT: api/Training/progress/{assignmentId}
+        // ==========================================
+
+        [HttpPut("progress/{assignmentId:guid}")]
+
+        public async Task<IActionResult> UpdateProgress(
+            Guid assignmentId,
+            [FromBody] UpdateTrainingProgressDto request,
+            CancellationToken ct = default)
+        {
+            try
+            {
+                if (!TryGetContext(out var orgId, out var userId))
+                    return Unauthorized(new
+                    {
+                        message = "Organization or user context missing."
+                    });
+
+                var result = await _trainingService.UpdateProgressAsync(
+                    assignmentId,
+                    request,
+                    orgId,
+                    userId,
+                    ct);
+
+                if (result == null)
+                    return NotFound(new
+                    {
+                        message = "Training assignment not found."
+                    });
+
+                return Ok(new
+                {
+                    message = "Training progress updated successfully.",
+                    data = result
+                });
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Error updating training progress {AssignmentId}.",
+                    assignmentId);
+
+                return StatusCode(500, new
+                {
+                    message = "An error occurred while updating training progress.",
+                    traceId = HttpContext.TraceIdentifier
+                });
+            }
+            finally
+            {
+                _logger.LogInformation(
+                    "UpdateProgress request completed. AssignmentId: {AssignmentId}",
+                    assignmentId);
+            }
+        }
+
+
+        // ==========================================
+        // 10. COMPLETE TRAINING
+        // POST: api/Training/complete/{assignmentId}
+        // ==========================================
+
+        [HttpPost("complete/{assignmentId:guid}")]
+
+        public async Task<IActionResult> CompleteTraining(
+            Guid assignmentId,
+            CancellationToken ct = default)
+        {
+            try
+            {
+                if (!TryGetContext(out var orgId, out var userId))
+                    return Unauthorized(new
+                    {
+                        message = "Organization or user context missing."
+                    });
+
+                var result = await _trainingService.CompleteTrainingAsync(
+                    assignmentId,
+                    orgId,
+                    userId,
+                    ct);
+
+                if (result == null)
+                    return NotFound(new
+                    {
+                        message = "Training assignment not found."
+                    });
+
+                return Ok(new
+                {
+                    message = "Training completed successfully.",
+                    data = result
+                });
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Error completing training assignment {AssignmentId}.",
+                    assignmentId);
+
+                return StatusCode(500, new
+                {
+                    message = "An error occurred while completing training.",
+                    traceId = HttpContext.TraceIdentifier
+                });
+            }
+            finally
+            {
+                _logger.LogInformation(
+                    "CompleteTraining request completed. AssignmentId: {AssignmentId}",
+                    assignmentId);
+            }
+        }
+
+
+        // ==========================================
+        // 11. GET MY TRAINING ASSIGNMENTS
+        // GET: api/Training/my-assignments
+
+        [HttpGet("my-assignments")]
+        public async Task<IActionResult> GetMyAssignments(
+            CancellationToken ct = default)
+        {
+            try
+            {
+                if (!TryGetContext(out var orgId, out var userId))
+                    return Unauthorized(new
+                    {
+                        message = "Organization or user context missing."
+                    });
+
+                var assignments =
+                    await _trainingService.GetMyAssignmentsAsync(
+                        orgId,
+                        userId,
+                        ct);
+
+                return Ok(new
+                {
+                    message = "Your training assignments retrieved successfully.",
+                    totalCount = assignments.Count,
+                    data = assignments
+                });
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Error retrieving employee training assignments.");
+
+                return StatusCode(500, new
+                {
+                    message = "An error occurred while retrieving your training assignments.",
+                    traceId = HttpContext.TraceIdentifier
+                });
+            }
+            finally
+            {
+                _logger.LogInformation(
+                    "GetMyAssignments request completed. UserId: {UserId}",
+                    User.FindFirstValue(
+                        ClaimTypes.NameIdentifier));
+            }
+        }
+
     }
 }
