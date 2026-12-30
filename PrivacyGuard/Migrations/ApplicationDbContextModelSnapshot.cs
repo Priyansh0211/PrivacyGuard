@@ -1049,7 +1049,8 @@ namespace PrivacyGuard.Migrations
                         .HasColumnType("nvarchar(100)");
 
                     b.Property<string>("ExternalReferenceId")
-                        .HasColumnType("nvarchar(max)");
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
 
                     b.Property<string>("FullName")
                         .HasMaxLength(150)
@@ -2861,6 +2862,327 @@ namespace PrivacyGuard.Migrations
                     b.ToTable("TableScopes");
                 });
 
+            modelBuilder.Entity("PrivacyGuard.Models.TrainingAssignment", b =>
+                {
+                    b.Property<Guid>("TrainingAssignmentId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("AssignedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("AssignedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AssignedUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("DueDateUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<Guid>("TrainingCourseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("TrainingAssignmentId");
+
+                    b.HasIndex("AssignedByUserId");
+
+                    b.HasIndex("AssignedUserId");
+
+                    b.HasIndex("TrainingCourseId");
+
+                    b.HasIndex("OrganizationId", "TrainingCourseId", "AssignedUserId")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId", "AssignedUserId", "Status", "DueDateUtc");
+
+                    b.ToTable("TrainingAssignments");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.TrainingAttempt", b =>
+                {
+                    b.Property<Guid>("TrainingAttemptId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("AnswersJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("AttemptNumber")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("AttemptedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsPassed")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Score")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("TrainingAssignmentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("TrainingQuizId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("TrainingAttemptId");
+
+                    b.HasIndex("TrainingAssignmentId");
+
+                    b.HasIndex("TrainingQuizId");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("OrganizationId", "TrainingQuizId", "TrainingAssignmentId", "AttemptNumber")
+                        .IsUnique();
+
+                    b.ToTable("TrainingAttempts");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.TrainingCertificate", b =>
+                {
+                    b.Property<Guid>("TrainingCertificateId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("CertificateNumber")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("CertificateUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("ExpiresAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("IssuedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<Guid>("TrainingAssignmentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("TrainingCourseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("VerificationCode")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("TrainingCertificateId");
+
+                    b.HasIndex("TrainingAssignmentId")
+                        .IsUnique();
+
+                    b.HasIndex("TrainingCourseId");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("OrganizationId", "CertificateNumber")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId", "VerificationCode")
+                        .IsUnique();
+
+                    b.ToTable("TrainingCertificates");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.TrainingCourse", b =>
+                {
+                    b.Property<Guid>("TrainingCourseId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ContentBody")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ContentUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("DefaultDueDays")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<bool>("IsMandatory")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("PublishedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("TargetAudience")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("TargetDepartment")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<Guid?>("TargetRoleId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("Topic")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.HasKey("TrainingCourseId");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("TargetRoleId");
+
+                    b.HasIndex("OrganizationId", "Status", "IsMandatory");
+
+                    b.HasIndex("OrganizationId", "Title", "Version")
+                        .IsUnique();
+
+                    b.ToTable("TrainingCourses");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.TrainingProgress", b =>
+                {
+                    b.Property<Guid>("TrainingProgressId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastActivityAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("ProgressPercentage")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("StartedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("TrainingAssignmentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("TrainingProgressId");
+
+                    b.HasIndex("TrainingAssignmentId")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId", "TrainingAssignmentId")
+                        .IsUnique();
+
+                    b.ToTable("TrainingProgresses");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.TrainingQuiz", b =>
+                {
+                    b.Property<Guid>("TrainingQuizId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("MaxAttempts")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("PassingScore")
+                        .HasColumnType("int");
+
+                    b.Property<string>("QuestionsJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid>("TrainingCourseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("TrainingQuizId");
+
+                    b.HasIndex("TrainingCourseId");
+
+                    b.HasIndex("OrganizationId", "TrainingCourseId", "IsActive");
+
+                    b.ToTable("TrainingQuizzes");
+                });
+
             modelBuilder.Entity("PrivacyGuard.Models.User", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -3644,6 +3966,163 @@ namespace PrivacyGuard.Migrations
                     b.Navigation("DataSource");
                 });
 
+            modelBuilder.Entity("PrivacyGuard.Models.TrainingAssignment", b =>
+                {
+                    b.HasOne("PrivacyGuard.Models.User", "AssignedByUser")
+                        .WithMany()
+                        .HasForeignKey("AssignedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PrivacyGuard.Models.User", "AssignedUser")
+                        .WithMany()
+                        .HasForeignKey("AssignedUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PrivacyGuard.Models.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PrivacyGuard.Models.TrainingCourse", "TrainingCourse")
+                        .WithMany("Assignments")
+                        .HasForeignKey("TrainingCourseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("AssignedByUser");
+
+                    b.Navigation("AssignedUser");
+
+                    b.Navigation("TrainingCourse");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.TrainingAttempt", b =>
+                {
+                    b.HasOne("PrivacyGuard.Models.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PrivacyGuard.Models.TrainingAssignment", "TrainingAssignment")
+                        .WithMany()
+                        .HasForeignKey("TrainingAssignmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PrivacyGuard.Models.TrainingQuiz", "TrainingQuiz")
+                        .WithMany("Attempts")
+                        .HasForeignKey("TrainingQuizId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PrivacyGuard.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("TrainingAssignment");
+
+                    b.Navigation("TrainingQuiz");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.TrainingCertificate", b =>
+                {
+                    b.HasOne("PrivacyGuard.Models.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PrivacyGuard.Models.TrainingAssignment", "TrainingAssignment")
+                        .WithMany()
+                        .HasForeignKey("TrainingAssignmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PrivacyGuard.Models.TrainingCourse", "TrainingCourse")
+                        .WithMany()
+                        .HasForeignKey("TrainingCourseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PrivacyGuard.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("TrainingAssignment");
+
+                    b.Navigation("TrainingCourse");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.TrainingCourse", b =>
+                {
+                    b.HasOne("PrivacyGuard.Models.User", "CreatedByUser")
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PrivacyGuard.Models.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PrivacyGuard.Models.Role", "TargetRole")
+                        .WithMany()
+                        .HasForeignKey("TargetRoleId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("CreatedByUser");
+
+                    b.Navigation("TargetRole");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.TrainingProgress", b =>
+                {
+                    b.HasOne("PrivacyGuard.Models.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PrivacyGuard.Models.TrainingAssignment", "TrainingAssignment")
+                        .WithOne("Progress")
+                        .HasForeignKey("PrivacyGuard.Models.TrainingProgress", "TrainingAssignmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("TrainingAssignment");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.TrainingQuiz", b =>
+                {
+                    b.HasOne("PrivacyGuard.Models.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PrivacyGuard.Models.TrainingCourse", "TrainingCourse")
+                        .WithMany("Quizzes")
+                        .HasForeignKey("TrainingCourseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("TrainingCourse");
+                });
+
             modelBuilder.Entity("PrivacyGuard.Models.User", b =>
                 {
                     b.HasOne("PrivacyGuard.Models.OrgUnit", "OrgUnit")
@@ -3809,6 +4288,23 @@ namespace PrivacyGuard.Migrations
             modelBuilder.Entity("PrivacyGuard.Models.Notice", b =>
                 {
                     b.Navigation("Translations");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.TrainingAssignment", b =>
+                {
+                    b.Navigation("Progress");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.TrainingCourse", b =>
+                {
+                    b.Navigation("Assignments");
+
+                    b.Navigation("Quizzes");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.TrainingQuiz", b =>
+                {
+                    b.Navigation("Attempts");
                 });
 #pragma warning restore 612, 618
         }
