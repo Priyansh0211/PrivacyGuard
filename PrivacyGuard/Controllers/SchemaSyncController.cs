@@ -44,8 +44,15 @@ namespace PrivacyGuard.Controllers
         [HasPermission("DataSource.View")]
         public async Task<IActionResult> GetStatus(Guid dataSourceId, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () => Ok(await _service.GetStatusAsync(orgId, dataSourceId, ct)));
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () => Ok(await _service.GetStatusAsync(orgId, dataSourceId, ct)));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>Sync now: re-scan tables, refresh suggestions (no row values are read) and check for drift.</summary>
@@ -53,9 +60,16 @@ namespace PrivacyGuard.Controllers
         [HasPermission("DataSource.Manage")]
         public async Task<IActionResult> RunNow(Guid dataSourceId, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () =>
-                Ok(await _service.SyncAsync(orgId, dataSourceId, SyncTrigger.Manual, CurrentUserId, ct)));
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () =>
+                    Ok(await _service.SyncAsync(orgId, dataSourceId, SyncTrigger.Manual, CurrentUserId, ct)));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>Switch scheduled sync on or off for one source, and set how many hours lie between runs (empty = server default).</summary>
@@ -64,8 +78,15 @@ namespace PrivacyGuard.Controllers
         public async Task<IActionResult> UpdateSettings(
             Guid dataSourceId, [FromBody] UpdateSyncSettingsRequest request, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () => Ok(await _service.UpdateSettingsAsync(orgId, dataSourceId, request, ct)));
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () => Ok(await _service.UpdateSettingsAsync(orgId, dataSourceId, request, ct)));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>Recent sync runs of a source, newest first.</summary>
@@ -73,8 +94,15 @@ namespace PrivacyGuard.Controllers
         [HasPermission("DataSource.View")]
         public async Task<IActionResult> ListRuns(Guid dataSourceId, [FromQuery] int take = 20, CancellationToken ct = default)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () => Ok(await _service.ListRunsAsync(orgId, dataSourceId, take, ct)));
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () => Ok(await _service.ListRunsAsync(orgId, dataSourceId, take, ct)));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>Drift findings of a source: blocking first, then warnings. Resolved ones only with includeResolved=true.</summary>
@@ -83,8 +111,15 @@ namespace PrivacyGuard.Controllers
         public async Task<IActionResult> GetDrift(
             Guid dataSourceId, [FromQuery] bool includeResolved = false, CancellationToken ct = default)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () => Ok(await _service.GetDriftAsync(orgId, dataSourceId, includeResolved, ct)));
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () => Ok(await _service.GetDriftAsync(orgId, dataSourceId, includeResolved, ct)));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>
@@ -95,8 +130,15 @@ namespace PrivacyGuard.Controllers
         [HasPermission("DataSource.View")]
         public async Task<IActionResult> GetErasureReadiness(Guid dataSourceId, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () => Ok(await _erasureGate.GetReadinessAsync(orgId, dataSourceId, ct)));
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () => Ok(await _erasureGate.GetReadinessAsync(orgId, dataSourceId, ct)));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>Mark a warning as seen (a short note is required). Blocking findings cannot be acknowledged.</summary>
@@ -105,12 +147,19 @@ namespace PrivacyGuard.Controllers
         public async Task<IActionResult> Acknowledge(
             Guid findingId, [FromBody] AcknowledgeDriftRequest request, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () =>
+            try
             {
-                var result = await _service.AcknowledgeAsync(orgId, findingId, CurrentUserId, request.Note, ct);
-                return result == null ? NotFound() : Ok(result);
-            });
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () =>
+                {
+                    var result = await _service.AcknowledgeAsync(orgId, findingId, CurrentUserId, request.Note, ct);
+                    return result == null ? NotFound() : Ok(result);
+                });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         private async Task<IActionResult> Run(Func<Task<IActionResult>> action)

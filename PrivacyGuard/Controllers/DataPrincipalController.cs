@@ -106,13 +106,20 @@ namespace PrivacyGuard.Controllers
             [FromQuery] int page = 1,
             [FromQuery] int pageSize = 10)
         {
-            var ctx = await GetCallerContextAsync();
-            if (!ctx.IsValid) return Unauthorized();
+            try
+            {
+                var ctx = await GetCallerContextAsync();
+                if (!ctx.IsValid) return Unauthorized();
 
-            var result = await _dataPrincipalService.GetDataPrincipalsListAsync(
-                ctx.OrgId, search, classType, page, pageSize, ctx.CallerRole, ctx.CallerUnitId);
+                var result = await _dataPrincipalService.GetDataPrincipalsListAsync(
+                    ctx.OrgId, search, classType, page, pageSize, ctx.CallerRole, ctx.CallerUnitId);
 
-            return Ok(result);
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         // ENDPOINT: Add Single Data Principal
@@ -120,29 +127,36 @@ namespace PrivacyGuard.Controllers
         [HasPermission("DataPrincipal.Manage")]
         public async Task<IActionResult> AddDataPrincipal([FromBody] DataPrincipalDto request)
         {
-            var ctx = await GetCallerContextAsync();
-            if (!ctx.IsValid) return Unauthorized();
-
-            if (string.IsNullOrEmpty(request.Mobile) && string.IsNullOrEmpty(request.Email))
+            try
             {
-                return BadRequest("At least Mobile or Email is required.");
+                var ctx = await GetCallerContextAsync();
+                if (!ctx.IsValid) return Unauthorized();
+
+                if (string.IsNullOrEmpty(request.Mobile) && string.IsNullOrEmpty(request.Email))
+                {
+                    return BadRequest("At least Mobile or Email is required.");
+                }
+
+                // DP-UNIT-02 Fix: Requested OrgUnitId validate karo ya caller ki DB unit use karo
+                var scopeResult = await ResolveTargetOrgUnitAsync(ctx.OrgId, ctx.CallerRole, ctx.CallerUnitId, request.OrgUnitId);
+                if (!scopeResult.IsAllowed)
+                    return StatusCode(403, new { Message = scopeResult.ErrorMessage });
+
+                var dataPrincipal = await _dataPrincipalService.CreateSingleDataPrincipalAsync(
+                    request, ctx.OrgId, scopeResult.TargetUnitId);
+
+                return Ok(new
+                {
+                    Message = "Data Principal added successfully",
+                    ReferenceId = dataPrincipal.ReferenceId,
+                    DataPrincipalId = dataPrincipal.DataPrincipalId,
+                    OrgUnitId = scopeResult.TargetUnitId
+                });
             }
-
-            // DP-UNIT-02 Fix: Requested OrgUnitId validate karo ya caller ki DB unit use karo
-            var scopeResult = await ResolveTargetOrgUnitAsync(ctx.OrgId, ctx.CallerRole, ctx.CallerUnitId, request.OrgUnitId);
-            if (!scopeResult.IsAllowed)
-                return StatusCode(403, new { Message = scopeResult.ErrorMessage });
-
-            var dataPrincipal = await _dataPrincipalService.CreateSingleDataPrincipalAsync(
-                request, ctx.OrgId, scopeResult.TargetUnitId);
-
-            return Ok(new
+            catch (Exception ex)
             {
-                Message = "Data Principal added successfully",
-                ReferenceId = dataPrincipal.ReferenceId,
-                DataPrincipalId = dataPrincipal.DataPrincipalId,
-                OrgUnitId = scopeResult.TargetUnitId
-            });
+                return this.HandleException(ex);
+            }
         }
 
         // ENDPOINT: 360-Degree View Dashboard
@@ -150,15 +164,22 @@ namespace PrivacyGuard.Controllers
         [HasPermission("DataPrincipal.View")]
         public async Task<IActionResult> Get360View(Guid id)
         {
-            var ctx = await GetCallerContextAsync();
-            if (!ctx.IsValid) return Unauthorized();
+            try
+            {
+                var ctx = await GetCallerContextAsync();
+                if (!ctx.IsValid) return Unauthorized();
 
-            var viewData = await _dataPrincipalService.Get360ViewAsync(id, ctx.OrgId, ctx.CallerRole, ctx.CallerUnitId);
+                var viewData = await _dataPrincipalService.Get360ViewAsync(id, ctx.OrgId, ctx.CallerRole, ctx.CallerUnitId);
 
-            if (viewData == null)
-                return NotFound(new { Message = "Data Principal not found." });
+                if (viewData == null)
+                    return NotFound(new { Message = "Data Principal not found." });
 
-            return Ok(viewData);
+                return Ok(viewData);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         // ENDPOINT: Edit / Update Data Principal
@@ -166,14 +187,21 @@ namespace PrivacyGuard.Controllers
         [HasPermission("DataPrincipal.Manage")]
         public async Task<IActionResult> UpdateDataPrincipal(Guid id, [FromBody] DataPrincipalDto request)
         {
-            var ctx = await GetCallerContextAsync();
-            if (!ctx.IsValid) return Unauthorized();
+            try
+            {
+                var ctx = await GetCallerContextAsync();
+                if (!ctx.IsValid) return Unauthorized();
 
-            var success = await _dataPrincipalService.UpdateDataPrincipalAsync(id, request, ctx.OrgId, ctx.CallerRole, ctx.CallerUnitId);
+                var success = await _dataPrincipalService.UpdateDataPrincipalAsync(id, request, ctx.OrgId, ctx.CallerRole, ctx.CallerUnitId);
 
-            if (!success) return NotFound(new { Message = "Data Principal not found." });
+                if (!success) return NotFound(new { Message = "Data Principal not found." });
 
-            return Ok(new { Message = "Data Principal updated successfully." });
+                return Ok(new { Message = "Data Principal updated successfully." });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         // ENDPOINT: Delete / Anonymize (Right to Erasure)
@@ -181,23 +209,30 @@ namespace PrivacyGuard.Controllers
         [HasPermission("DataPrincipal.Manage")]
         public async Task<IActionResult> DeleteDataPrincipal(Guid id)
         {
-            var ctx = await GetCallerContextAsync();
-            if (!ctx.IsValid) return Unauthorized();
-
-            // DPDP Act: Hard delete ki jagah Anonymize/Scramble kar rahe hain
-            bool success;
             try
             {
-                success = await _dataPrincipalService.AnonymizeDataPrincipalAsync(id, ctx.OrgId, ctx.CallerRole, ctx.CallerUnitId);
+                var ctx = await GetCallerContextAsync();
+                if (!ctx.IsValid) return Unauthorized();
+
+                // DPDP Act: Hard delete ki jagah Anonymize/Scramble kar rahe hain
+                bool success;
+                try
+                {
+                    success = await _dataPrincipalService.AnonymizeDataPrincipalAsync(id, ctx.OrgId, ctx.CallerRole, ctx.CallerUnitId);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return Conflict(new { Message = ex.Message });
+                }
+
+                if (!success) return NotFound(new { Message = "Data Principal not found." });
+
+                return Ok(new { Message = "Data Principal has been successfully anonymized as per Right to Erasure." });
             }
-            catch (InvalidOperationException ex)
+            catch (Exception ex)
             {
-                return Conflict(new { Message = ex.Message });
+                return this.HandleException(ex);
             }
-
-            if (!success) return NotFound(new { Message = "Data Principal not found." });
-
-            return Ok(new { Message = "Data Principal has been successfully anonymized as per Right to Erasure." });
         }
 
         // 1. GET: DATA PRINCIPAL COUNT (Dashboard Widget Ke Liye)
@@ -205,19 +240,26 @@ namespace PrivacyGuard.Controllers
         [HasPermission("DataPrincipal.View")]
         public async Task<IActionResult> GetTotalCount([FromQuery] Guid? orgUnitId)
         {
-            var ctx = await GetCallerContextAsync();
-            if (!ctx.IsValid)
-                return Unauthorized(new { message = "Organization ID missing in token." });
-
             try
             {
-                // Scoped user ko apni branch (subtree) ka count milta hai, doosri branch par 403
-                var count = await _dataPrincipalService.GetTotalPrincipalsCountAsync(ctx.OrgId, orgUnitId, ctx.CallerRole, ctx.CallerUnitId);
-                return Ok(new { totalCount = count });
+                var ctx = await GetCallerContextAsync();
+                if (!ctx.IsValid)
+                    return Unauthorized(new { message = "Organization ID missing in token." });
+
+                try
+                {
+                    // Scoped user ko apni branch (subtree) ka count milta hai, doosri branch par 403
+                    var count = await _dataPrincipalService.GetTotalPrincipalsCountAsync(ctx.OrgId, orgUnitId, ctx.CallerRole, ctx.CallerUnitId);
+                    return Ok(new { totalCount = count });
+                }
+                catch (OrgUnitForbiddenException ex)
+                {
+                    return StatusCode(403, new { message = ex.Message });
+                }
             }
-            catch (OrgUnitForbiddenException ex)
+            catch (Exception ex)
             {
-                return StatusCode(403, new { message = ex.Message });
+                return this.HandleException(ex);
             }
         }
     }

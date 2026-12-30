@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Security.Claims;
 using System.Threading.Tasks;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -36,21 +37,39 @@ namespace PrivacyGuard.Controllers
             {
                 return BadRequest(new { error = ex.Message });
             }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet]
         [HasPermission("Campaigns.View")]
         public async Task<IActionResult> GetAll()
         {
-            return Ok(await _service.GetAllAsync(GetOrganizationId()));
+            try
+            {
+                return Ok(await _service.GetAllAsync(GetOrganizationId()));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("{id:guid}")]
         [HasPermission("Campaigns.View")]
         public async Task<IActionResult> GetById(Guid id)
         {
-            var group = await _service.GetByIdAsync(id, GetOrganizationId());
-            return group == null ? NotFound(new { error = "Audience group not found." }) : Ok(group);
+            try
+            {
+                var group = await _service.GetByIdAsync(id, GetOrganizationId());
+                return group == null ? NotFound(new { error = "Audience group not found." }) : Ok(group);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPut("{id:guid}")]
@@ -66,14 +85,25 @@ namespace PrivacyGuard.Controllers
             {
                 return BadRequest(new { error = ex.Message });
             }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpDelete("{id:guid}")]
         [HasPermission("Campaigns.Create")]
         public async Task<IActionResult> Delete(Guid id)
         {
-            var deleted = await _service.DeleteAsync(id, GetOrganizationId());
-            return deleted ? NoContent() : NotFound(new { error = "Audience group not found." });
+            try
+            {
+                var deleted = await _service.DeleteAsync(id, GetOrganizationId());
+                return deleted ? NoContent() : NotFound(new { error = "Audience group not found." });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("{id:guid}/apply")]
@@ -88,6 +118,10 @@ namespace PrivacyGuard.Controllers
             catch (KeyNotFoundException ex)
             {
                 return NotFound(new { error = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
             }
         }
 

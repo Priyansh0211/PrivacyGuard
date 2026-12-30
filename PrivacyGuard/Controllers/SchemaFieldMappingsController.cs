@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.DTOs;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -45,38 +46,63 @@ namespace PrivacyGuard.Controllers
             {
                 return BadRequest(new { message = ex.Message });
             }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("by-datasource/{dataSourceId:guid}")]
         [HasPermission("DataSource.View")]
         public async Task<IActionResult> GetByDataSource(Guid dataSourceId,[FromQuery] bool includeInactive = false,CancellationToken ct = default)
         {
-            if (!TryGetOrganizationId(out var orgId))
-                return BadRequest(new { message = "OrganizationId claim missing in token." });
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId))
+                    return BadRequest(new { message = "OrganizationId claim missing in token." });
 
-            var list = await _mappingService.GetByDataSourceAsync(dataSourceId, orgId, includeInactive, ct);
-            return Ok(list);
+                var list = await _mappingService.GetByDataSourceAsync(dataSourceId, orgId, includeInactive, ct);
+                return Ok(list);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("by-inventory/{dataInventoryId:guid}")]
         [HasPermission("DataSource.View")]
         public async Task<IActionResult> GetByDataInventory(Guid dataInventoryId, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId))
-                return BadRequest(new { message = "OrganizationId claim missing in token." });
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId))
+                    return BadRequest(new { message = "OrganizationId claim missing in token." });
 
-            var list = await _mappingService.GetByDataInventoryAsync(dataInventoryId, orgId, ct);
-            return Ok(list);
+                var list = await _mappingService.GetByDataInventoryAsync(dataInventoryId, orgId, ct);
+                return Ok(list);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("{id:guid}")]
         public async Task<IActionResult> GetById(Guid id, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId))
-                return BadRequest(new { message = "OrganizationId claim missing in token." });
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId))
+                    return BadRequest(new { message = "OrganizationId claim missing in token." });
 
-            var item = await _mappingService.GetByIdAsync(id, orgId, ct);
-            return item == null ? NotFound() : Ok(item);
+                var item = await _mappingService.GetByIdAsync(id, orgId, ct);
+                return item == null ? NotFound() : Ok(item);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost]
@@ -102,6 +128,10 @@ namespace PrivacyGuard.Controllers
             catch (InvalidOperationException ex)
             {
                 return Conflict(new { message = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
             }
         }
 
@@ -129,17 +159,28 @@ namespace PrivacyGuard.Controllers
             {
                 return Conflict(new { message = ex.Message });
             }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpDelete("{id:guid}")]
         [HasPermission("Mapping.Manage")]
         public async Task<IActionResult> Deactivate(Guid id, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId))
-                return BadRequest(new { message = "OrganizationId claim missing in token." });
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId))
+                    return BadRequest(new { message = "OrganizationId claim missing in token." });
 
-            var removed = await _mappingService.DeactivateAsync(id, orgId, ct);
-            return removed ? NoContent() : NotFound();
+                var removed = await _mappingService.DeactivateAsync(id, orgId, ct);
+                return removed ? NoContent() : NotFound();
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
     }
 }

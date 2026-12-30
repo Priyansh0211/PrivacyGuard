@@ -6,6 +6,7 @@ using PrivacyGuard.DTOs;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
 using System.Security.Claims;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -37,11 +38,18 @@ namespace PrivacyGuard.Controllers
         [HttpPost("evaluate")]
         public async Task<IActionResult> Evaluate([FromBody] PolicyDecisionRequestDto request, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId))
-                return Unauthorized(new { message = "OrganizationId missing in token." });
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId))
+                    return Unauthorized(new { message = "OrganizationId missing in token." });
 
-            var decision = await _policyService.EvaluateAsync(orgId, request, ct);
-            return Ok(decision);
+                var decision = await _policyService.EvaluateAsync(orgId, request, ct);
+                return Ok(decision);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>
@@ -57,33 +65,40 @@ namespace PrivacyGuard.Controllers
             [FromQuery] int pageSize = 25,
             CancellationToken ct = default)
         {
-            if (!TryGetOrganizationId(out var orgId))
-                return Unauthorized(new { message = "OrganizationId missing in token." });
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId))
+                    return Unauthorized(new { message = "OrganizationId missing in token." });
 
-            page = Math.Max(1, page);
-            pageSize = Math.Clamp(pageSize, 1, 100);
+                page = Math.Max(1, page);
+                pageSize = Math.Clamp(pageSize, 1, 100);
 
-            var query = _db.PolicyEvaluationLogs
-                .AsNoTracking()
-                .Where(e => e.OrganizationId == orgId);
+                var query = _db.PolicyEvaluationLogs
+                    .AsNoTracking()
+                    .Where(e => e.OrganizationId == orgId);
 
-            if (dataPrincipalId.HasValue)
-                query = query.Where(e => e.DataPrincipalId == dataPrincipalId.Value);
+                if (dataPrincipalId.HasValue)
+                    query = query.Where(e => e.DataPrincipalId == dataPrincipalId.Value);
 
-            if (purposeId.HasValue)
-                query = query.Where(e => e.ConsentPurposeId == purposeId.Value);
+                if (purposeId.HasValue)
+                    query = query.Where(e => e.ConsentPurposeId == purposeId.Value);
 
-            if (!string.IsNullOrWhiteSpace(decision))
-                query = query.Where(e => e.Decision == decision.Trim().ToUpperInvariant());
+                if (!string.IsNullOrWhiteSpace(decision))
+                    query = query.Where(e => e.Decision == decision.Trim().ToUpperInvariant());
 
-            var total = await query.CountAsync(ct);
-            var items = await query
-                .OrderByDescending(e => e.EvaluatedAtUtc)
-                .Skip((page - 1) * pageSize)
-                .Take(pageSize)
-                .ToListAsync(ct);
+                var total = await query.CountAsync(ct);
+                var items = await query
+                    .OrderByDescending(e => e.EvaluatedAtUtc)
+                    .Skip((page - 1) * pageSize)
+                    .Take(pageSize)
+                    .ToListAsync(ct);
 
-            return Ok(new { totalCount = total, page, pageSize, items });
+                return Ok(new { totalCount = total, page, pageSize, items });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
     }
 }

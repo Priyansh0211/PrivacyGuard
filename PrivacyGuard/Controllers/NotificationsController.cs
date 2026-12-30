@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Interfaces.Services;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -38,30 +39,58 @@ namespace PrivacyGuard.Controllers
         public async Task<IActionResult> List(
             [FromQuery] bool unreadOnly = false, [FromQuery] int take = 30, CancellationToken ct = default)
         {
-            if (!TryGetContext(out var orgId, out var userId)) return MissingClaims();
-            return Ok(await _service.ListAsync(orgId, userId, unreadOnly, take, ct));
+            try
+            {
+                if (!TryGetContext(out var orgId, out var userId)) return MissingClaims();
+                return Ok(await _service.ListAsync(orgId, userId, unreadOnly, take, ct));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>For the bell icon.</summary>
         [HttpGet("unread-count")]
         public async Task<IActionResult> UnreadCount(CancellationToken ct)
         {
-            if (!TryGetContext(out var orgId, out var userId)) return MissingClaims();
-            return Ok(new UnreadCountResponse(await _service.CountUnreadAsync(orgId, userId, ct)));
+            try
+            {
+                if (!TryGetContext(out var orgId, out var userId)) return MissingClaims();
+                return Ok(new UnreadCountResponse(await _service.CountUnreadAsync(orgId, userId, ct)));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("{id:guid}/read")]
         public async Task<IActionResult> MarkRead(Guid id, CancellationToken ct)
         {
-            if (!TryGetContext(out var orgId, out var userId)) return MissingClaims();
-            return await _service.MarkReadAsync(orgId, userId, id, ct) ? NoContent() : NotFound();
+            try
+            {
+                if (!TryGetContext(out var orgId, out var userId)) return MissingClaims();
+                return await _service.MarkReadAsync(orgId, userId, id, ct) ? NoContent() : NotFound();
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("read-all")]
         public async Task<IActionResult> MarkAllRead(CancellationToken ct)
         {
-            if (!TryGetContext(out var orgId, out var userId)) return MissingClaims();
-            return Ok(new { marked = await _service.MarkAllReadAsync(orgId, userId, ct) });
+            try
+            {
+                if (!TryGetContext(out var orgId, out var userId)) return MissingClaims();
+                return Ok(new { marked = await _service.MarkAllReadAsync(orgId, userId, ct) });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
     }
 }

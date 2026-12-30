@@ -27,17 +27,24 @@ namespace PrivacyGuard.Controllers
         [RequestSizeLimit(MaxBodyBytes)]
         public async Task<IActionResult> Results(CancellationToken ct)
         {
-            using var buffer = new MemoryStream();
-            await Request.Body.CopyToAsync(buffer, ct);
+            try
+            {
+                using var buffer = new MemoryStream();
+                await Request.Body.CopyToAsync(buffer, ct);
 
-            var result = await _apiBridge.ReceiveResultAsync(
-                Request.Headers["X-Provider-Key"].ToString(),
-                Request.Headers[WebhookSignature.TimestampHeader].ToString(),
-                Request.Headers[WebhookSignature.SignatureHeader].ToString(),
-                buffer.ToArray(),
-                ct);
+                var result = await _apiBridge.ReceiveResultAsync(
+                    Request.Headers["X-Provider-Key"].ToString(),
+                    Request.Headers[WebhookSignature.TimestampHeader].ToString(),
+                    Request.Headers[WebhookSignature.SignatureHeader].ToString(),
+                    buffer.ToArray(),
+                    ct);
 
-            return StatusCode(result.StatusCode, result.Body);
+                return StatusCode(result.StatusCode, result.Body);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
     }
 }

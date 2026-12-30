@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.DTOs;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -48,9 +49,16 @@ namespace PrivacyGuard.Controllers
         [HasPermission("Mapping.Approve")]
         public async Task<IActionResult> ListPending(CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            if (!TryGetUserId(out var userId)) return MissingUser();
-            return await Run(async () => Ok(await _service.ListPendingAsync(orgId, userId, ct)));
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                if (!TryGetUserId(out var userId)) return MissingUser();
+                return await Run(async () => Ok(await _service.ListPendingAsync(orgId, userId, ct)));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>Approved and pending version of a source, and whether live mappings have unsubmitted changes.</summary>
@@ -58,8 +66,15 @@ namespace PrivacyGuard.Controllers
         [HasPermission("DataSource.View")]
         public async Task<IActionResult> GetStatus(Guid dataSourceId, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () => Ok(await _service.GetStatusAsync(orgId, dataSourceId, ct)));
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () => Ok(await _service.GetStatusAsync(orgId, dataSourceId, ct)));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>Version history of a source, newest first (no snapshots).</summary>
@@ -67,8 +82,15 @@ namespace PrivacyGuard.Controllers
         [HasPermission("DataSource.View")]
         public async Task<IActionResult> List(Guid dataSourceId, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () => Ok(await _service.ListAsync(orgId, dataSourceId, ct)));
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () => Ok(await _service.ListAsync(orgId, dataSourceId, ct)));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>One version with its snapshot, what changed since the last approved version, and warnings.</summary>
@@ -76,12 +98,19 @@ namespace PrivacyGuard.Controllers
         [HasPermission("DataSource.View")]
         public async Task<IActionResult> Get(Guid id, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () =>
+            try
             {
-                var result = await _service.GetAsync(orgId, id, ct);
-                return result == null ? NotFound() : Ok(result);
-            });
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () =>
+                {
+                    var result = await _service.GetAsync(orgId, id, ct);
+                    return result == null ? NotFound() : Ok(result);
+                });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>Freeze the live mappings as a new version and send it to the approver.</summary>
@@ -89,35 +118,49 @@ namespace PrivacyGuard.Controllers
         [HasPermission("Mapping.Manage")]
         public async Task<IActionResult> Submit(Guid dataSourceId, [FromBody] SubmitMappingVersionRequest? request, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            if (!TryGetUserId(out var userId)) return MissingUser();
-
-            return await Run(async () =>
+            try
             {
-                var result = await _service.SubmitAsync(orgId, dataSourceId, userId, request?.Note, ct);
-                return result.Submitted
-                    ? Ok(result)
-                    : UnprocessableEntity(new
-                    {
-                        message = "The mappings cannot be submitted yet. Fix the listed problems first.",
-                        errors = result.Errors,
-                        warnings = result.Warnings
-                    });
-            });
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                if (!TryGetUserId(out var userId)) return MissingUser();
+
+                return await Run(async () =>
+                {
+                    var result = await _service.SubmitAsync(orgId, dataSourceId, userId, request?.Note, ct);
+                    return result.Submitted
+                        ? Ok(result)
+                        : UnprocessableEntity(new
+                        {
+                            message = "The mappings cannot be submitted yet. Fix the listed problems first.",
+                            errors = result.Errors,
+                            warnings = result.Warnings
+                        });
+                });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("{id:guid}/withdraw")]
         [HasPermission("Mapping.Manage")]
         public async Task<IActionResult> Withdraw(Guid id, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            if (!TryGetUserId(out var userId)) return MissingUser();
-
-            return await Run(async () =>
+            try
             {
-                var result = await _service.WithdrawAsync(orgId, id, userId, ct);
-                return result == null ? NotFound() : Ok(result);
-            });
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                if (!TryGetUserId(out var userId)) return MissingUser();
+
+                return await Run(async () =>
+                {
+                    var result = await _service.WithdrawAsync(orgId, id, userId, ct);
+                    return result == null ? NotFound() : Ok(result);
+                });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>DPO approves. The submitter cannot approve their own version.</summary>
@@ -125,28 +168,42 @@ namespace PrivacyGuard.Controllers
         [HasPermission("Mapping.Approve")]
         public async Task<IActionResult> Approve(Guid id, [FromBody] ApproveMappingVersionRequest? request, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            if (!TryGetUserId(out var userId)) return MissingUser();
-
-            return await Run(async () =>
+            try
             {
-                var result = await _service.ApproveAsync(orgId, id, userId, request?.Note, ct);
-                return result == null ? NotFound() : Ok(result);
-            });
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                if (!TryGetUserId(out var userId)) return MissingUser();
+
+                return await Run(async () =>
+                {
+                    var result = await _service.ApproveAsync(orgId, id, userId, request?.Note, ct);
+                    return result == null ? NotFound() : Ok(result);
+                });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("{id:guid}/reject")]
         [HasPermission("Mapping.Approve")]
         public async Task<IActionResult> Reject(Guid id, [FromBody] RejectMappingVersionRequest? request, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            if (!TryGetUserId(out var userId)) return MissingUser();
-
-            return await Run(async () =>
+            try
             {
-                var result = await _service.RejectAsync(orgId, id, userId, request?.Reason, ct);
-                return result == null ? NotFound() : Ok(result);
-            });
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                if (!TryGetUserId(out var userId)) return MissingUser();
+
+                return await Run(async () =>
+                {
+                    var result = await _service.RejectAsync(orgId, id, userId, request?.Reason, ct);
+                    return result == null ? NotFound() : Ok(result);
+                });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>Maps service exceptions to HTTP codes. Messages are written by Kavach, never raw driver text.</summary>

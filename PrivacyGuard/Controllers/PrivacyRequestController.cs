@@ -7,6 +7,7 @@ using PrivacyGuard.Models;
 using System;
 using System.Security.Claims;
 using System.Threading.Tasks;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -50,19 +51,26 @@ namespace PrivacyGuard.Controllers
         [HasPermission("PrivacyRequest.CreatePublic")]
         public async Task<IActionResult> RaiseRequest([FromBody] CreatePrivacyRequestDto dto)
         {
-            if (!TryGetOrganizationId(out var orgId) || !TryGetDataPrincipalId(out var dataPrincipalId))
-                return Forbid();
-
-            dto.DataPrincipalId = dataPrincipalId.ToString();
-
             try
             {
-                var result = await _service.RaiseRequestAsync(dto, orgId);
-                return Ok(new { Message = "Privacy request submitted successfully.", RequestId = result.RequestId });
+                if (!TryGetOrganizationId(out var orgId) || !TryGetDataPrincipalId(out var dataPrincipalId))
+                    return Forbid();
+
+                dto.DataPrincipalId = dataPrincipalId.ToString();
+
+                try
+                {
+                    var result = await _service.RaiseRequestAsync(dto, orgId);
+                    return Ok(new { Message = "Privacy request submitted successfully.", RequestId = result.RequestId });
+                }
+                catch (ArgumentException ex)
+                {
+                    return BadRequest(new { success = false, message = ex.Message });
+                }
             }
-            catch (ArgumentException ex)
+            catch (Exception ex)
             {
-                return BadRequest(new { success = false, message = ex.Message });
+                return this.HandleException(ex);
             }
         }
 
@@ -71,25 +79,32 @@ namespace PrivacyGuard.Controllers
         [HasPermission("PrivacyRequest.Manage")]
         public async Task<IActionResult> ResolveRequest(Guid id, [FromBody] ResolvePrivacyRequestDto dto)
         {
-            if (!TryGetOrganizationId(out var orgId))
-                return Forbid();
-
-            if (!await MaySeeRequestAsync(orgId, id))
-                return NotFound(new { Message = "Privacy request not found." });
-            bool success;
             try
             {
-                success = await _service.ResolveRequestAsync(id, dto, orgId);
+                if (!TryGetOrganizationId(out var orgId))
+                    return Forbid();
+
+                if (!await MaySeeRequestAsync(orgId, id))
+                    return NotFound(new { Message = "Privacy request not found." });
+                bool success;
+                try
+                {
+                    success = await _service.ResolveRequestAsync(id, dto, orgId);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return BadRequest(new { Message = ex.Message });
+                }
+
+                if (!success)
+                    return NotFound(new { Message = "Privacy request not found." });
+
+                return Ok(new { Message = "Privacy request resolved successfully." });
             }
-            catch (InvalidOperationException ex)
+            catch (Exception ex)
             {
-                return BadRequest(new { Message = ex.Message });
+                return this.HandleException(ex);
             }
-
-            if (!success)
-                return NotFound(new { Message = "Privacy request not found." });
-
-            return Ok(new { Message = "Privacy request resolved successfully." });
         }
 
         // API 3A: Recommended route — bina URL ID ke token se apni requests dekhe
@@ -97,11 +112,18 @@ namespace PrivacyGuard.Controllers
         [HasPermission("PrivacyRequest.ReadPublic")]
         public async Task<IActionResult> GetMyRequestsFromToken()
         {
-            if (!TryGetOrganizationId(out var orgId) || !TryGetDataPrincipalId(out var dataPrincipalId))
-                return Forbid();
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId) || !TryGetDataPrincipalId(out var dataPrincipalId))
+                    return Forbid();
 
-            var requests = await _service.GetMyRequestsAsync(dataPrincipalId.ToString(), orgId);
-            return Ok(requests);
+                var requests = await _service.GetMyRequestsAsync(dataPrincipalId.ToString(), orgId);
+                return Ok(requests);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         // API 3B: Backward-compatible route — agar URL mein ID aaye toh owner match mandatory hai
@@ -109,14 +131,21 @@ namespace PrivacyGuard.Controllers
         [HasPermission("PrivacyRequest.ReadPublic")]
         public async Task<IActionResult> GetMyRequests(string dataPrincipalId)
         {
-            if (!TryGetOrganizationId(out var orgId) || !TryGetDataPrincipalId(out var tokenPrincipalId))
-                return Forbid();
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId) || !TryGetDataPrincipalId(out var tokenPrincipalId))
+                    return Forbid();
 
-            if (!Guid.TryParse(dataPrincipalId, out var routePrincipalId) || routePrincipalId != tokenPrincipalId)
-                return Forbid();
+                if (!Guid.TryParse(dataPrincipalId, out var routePrincipalId) || routePrincipalId != tokenPrincipalId)
+                    return Forbid();
 
-            var requests = await _service.GetMyRequestsAsync(tokenPrincipalId.ToString(), orgId);
-            return Ok(requests);
+                var requests = await _service.GetMyRequestsAsync(tokenPrincipalId.ToString(), orgId);
+                return Ok(requests);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         // API 4: Admin Dashboard Filter & List
@@ -130,15 +159,22 @@ namespace PrivacyGuard.Controllers
             [FromQuery] int page = 1,
             [FromQuery] int pageSize = 10)
         {
-            if (!TryGetOrganizationId(out var orgId))
-                return Forbid();
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId))
+                    return Forbid();
 
-            if (status == "Any status") status = null;
-            if (type == "Any right") type = null;
+                if (status == "Any status") status = null;
+                if (type == "Any right") type = null;
 
-            var result = await _service.GetFilteredRequestsAsync(orgId, search, status, type, overdueOnly, page, pageSize, await _scope.GetBranchScopeAsync(User));
+                var result = await _service.GetFilteredRequestsAsync(orgId, search, status, type, overdueOnly, page, pageSize, await _scope.GetBranchScopeAsync(User));
 
-            return Ok(result);
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         // API 5: Get Single Privacy Request Details for Admin
@@ -149,25 +185,32 @@ namespace PrivacyGuard.Controllers
         [HasPermission("ComplianceJob.Run")]
         public async Task<IActionResult> StartComplianceJob(Guid id, [FromBody] StartComplianceJobFromRequestDto? body, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId))
-                return Forbid();
-
-            Guid? userId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var u) ? u : null;
-            if (!await MaySeeRequestAsync(orgId, id))
-                return NotFound(new { message = "Privacy request not found." });
-
             try
             {
-                var job = await _service.StartComplianceJobAsync(id, orgId, userId, body?.TargetDataSourceIds, ct);
-                return Ok(job);
+                if (!TryGetOrganizationId(out var orgId))
+                    return Forbid();
+
+                Guid? userId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var u) ? u : null;
+                if (!await MaySeeRequestAsync(orgId, id))
+                    return NotFound(new { message = "Privacy request not found." });
+
+                try
+                {
+                    var job = await _service.StartComplianceJobAsync(id, orgId, userId, body?.TargetDataSourceIds, ct);
+                    return Ok(job);
+                }
+                catch (KeyNotFoundException ex)
+                {
+                    return NotFound(new { message = ex.Message });
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+                {
+                    return BadRequest(new { message = ex.Message });
+                }
             }
-            catch (KeyNotFoundException ex)
+            catch (Exception ex)
             {
-                return NotFound(new { message = ex.Message });
-            }
-            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
-            {
-                return BadRequest(new { message = ex.Message });
+                return this.HandleException(ex);
             }
         }
 
@@ -175,17 +218,24 @@ namespace PrivacyGuard.Controllers
         [HasPermission("PrivacyRequest.View")]
         public async Task<IActionResult> GetRequestDetail(Guid id)
         {
-            if (!TryGetOrganizationId(out var orgId))
-                return Forbid();
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId))
+                    return Forbid();
 
-            if (!await MaySeeRequestAsync(orgId, id))
-                return NotFound(new { Message = "Privacy request not found." });
-            var detail = await _service.GetRequestDetailsAsync(id, orgId);
+                if (!await MaySeeRequestAsync(orgId, id))
+                    return NotFound(new { Message = "Privacy request not found." });
+                var detail = await _service.GetRequestDetailsAsync(id, orgId);
 
-            if (detail == null)
-                return NotFound(new { Message = "Privacy request not found." });
+                if (detail == null)
+                    return NotFound(new { Message = "Privacy request not found." });
 
-            return Ok(detail);
+                return Ok(detail);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
     }
 }

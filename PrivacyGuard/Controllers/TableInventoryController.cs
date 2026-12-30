@@ -5,6 +5,7 @@ using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
 using PrivacyGuard.DTOs;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -59,6 +60,10 @@ namespace PrivacyGuard.Controllers
             {
                 return UnprocessableEntity(new { message = ex.Message });
             }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>
@@ -76,14 +81,21 @@ namespace PrivacyGuard.Controllers
             [FromQuery] bool onlyNeedsReReview = false,
             CancellationToken ct = default)
         {
-            if (!TryGetOrganizationId(out var orgId))
-                return BadRequest(new { message = "OrganizationId claim missing in token." });
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId))
+                    return BadRequest(new { message = "OrganizationId claim missing in token." });
 
-            var result = await _inventoryService.GetAsync(
-                orgId,
-                new TableInventoryQuery(dataSourceId, category, decision, search, includeMissing, onlyNeedsReReview),
-                ct);
-            return Ok(result);
+                var result = await _inventoryService.GetAsync(
+                    orgId,
+                    new TableInventoryQuery(dataSourceId, category, decision, search, includeMissing, onlyNeedsReReview),
+                    ct);
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>Set one table to InScope, OutOfScope (reason required) or back to Pending.</summary>
@@ -103,6 +115,10 @@ namespace PrivacyGuard.Controllers
             {
                 return BadRequest(new { message = ex.Message });
             }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>Accept Kavach's suggestion for every Pending table of one source.</summary>
@@ -121,6 +137,10 @@ namespace PrivacyGuard.Controllers
             catch (KeyNotFoundException ex)
             {
                 return NotFound(new { message = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
             }
         }
     }

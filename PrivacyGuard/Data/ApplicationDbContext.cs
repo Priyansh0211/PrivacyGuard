@@ -310,6 +310,7 @@ namespace PrivacyGuard.Data
         public DbSet<IngestionJobRecord> IngestionJobRecords { get; set; }
         public DbSet<PolicyEvaluationLog> PolicyEvaluationLogs { get; set; }
         public DbSet<ConsentWithdrawalDispatch> ConsentWithdrawalDispatches { get; set; }
+
         // Vendor and Third-Party Processor Governance
         public DbSet<VendorRiskAssessment> VendorRiskAssessments { get; set; }
         public DbSet<SubProcessor> SubProcessors { get; set; }
@@ -323,6 +324,13 @@ namespace PrivacyGuard.Data
         public DbSet<TrainingQuiz> TrainingQuizzes { get; set; }
         public DbSet<TrainingAttempt> TrainingAttempts { get; set; }
         public DbSet<TrainingCertificate> TrainingCertificates { get; set; }
+
+        // Data Sharing and Disclosure Management
+        public DbSet<DataSharingRequest> DataSharingRequests { get; set; }
+        public DbSet<SharingApproval> SharingApprovals { get; set; }
+        public DbSet<DisclosureRecord> DisclosureRecords { get; set; }
+        public DbSet<DisclosureEvidence> DisclosureEvidences { get; set; }
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
@@ -609,6 +617,7 @@ namespace PrivacyGuard.Data
 
             modelBuilder.Entity<ApiBridgeRequest>()
                 .HasIndex(r => new { r.ComplianceJobStepId, r.SentAtUtc });
+
             modelBuilder.Entity<PolicyEvaluationLog>()
                 .HasIndex(e => new { e.OrganizationId, e.DataPrincipalId, e.EvaluatedAtUtc });
 
@@ -850,6 +859,40 @@ namespace PrivacyGuard.Data
                 })
                 .IsUnique();
 
+            // Data Sharing & Disclosure Management indexes & relationships
+            modelBuilder.Entity<DataSharingRequest>(entity =>
+            {
+                entity.HasIndex(r => new { r.OrganizationId, r.ReferenceNumber }).IsUnique();
+                entity.HasIndex(r => new { r.OrganizationId, r.Status, r.CreatedAtUtc });
+            });
+
+            modelBuilder.Entity<SharingApproval>(entity =>
+            {
+                entity.HasIndex(a => new { a.OrganizationId, a.DataSharingRequestId, a.StageOrder });
+                entity.HasOne(a => a.DataSharingRequest)
+                      .WithMany(r => r.Approvals)
+                      .HasForeignKey(a => a.DataSharingRequestId)
+                      .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<DisclosureRecord>(entity =>
+            {
+                entity.HasIndex(d => new { d.OrganizationId, d.DisclosureReference }).IsUnique();
+                entity.HasIndex(d => new { d.OrganizationId, d.SharingType, d.DisclosedAtUtc });
+                entity.HasOne(d => d.DataSharingRequest)
+                      .WithMany(r => r.Disclosures)
+                      .HasForeignKey(d => d.DataSharingRequestId)
+                      .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<DisclosureEvidence>(entity =>
+            {
+                entity.HasIndex(e => new { e.OrganizationId, e.DataSharingRequestId });
+                entity.HasOne(e => e.DisclosureRecord)
+                      .WithOne(d => d.Evidence)
+                      .HasForeignKey<DisclosureEvidence>(e => e.DisclosureRecordId)
+                      .OnDelete(DeleteBehavior.Restrict);
+            });
         }
 
         public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
@@ -1035,6 +1078,10 @@ namespace PrivacyGuard.Data
                         VendorContract vcEntity => vcEntity.OrganizationId,
                         VendorReview vrEntity => vrEntity.OrganizationId,
                         VendorOffboarding voEntity => voEntity.OrganizationId,
+                        DataSharingRequest dsrEntity => dsrEntity.OrganizationId,
+                        SharingApproval saEntity => saEntity.OrganizationId,
+                        DisclosureRecord drEntity => drEntity.OrganizationId,
+                        DisclosureEvidence deEntity => deEntity.OrganizationId,
                         _ => null
                     };
                 }
