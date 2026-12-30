@@ -72,6 +72,8 @@ namespace PrivacyGuard.Models
         public ICollection<PrincipalIdentifier> Identifiers { get; set; } = new List<PrincipalIdentifier>();
         public ICollection<PrivacyRequest> PrivacyRequests { get; set; } = new List<PrivacyRequest>();
         public ICollection<ConsentRecord> ConsentRecords { get; set; } = new List<ConsentRecord>();
+        // Key of this person in a source system (roll number, ERP id). Same length as the 23-Dec migration and the import check (100).
+        [MaxLength(100)]
         public string? ExternalReferenceId { get; internal set; }
     }
 
