@@ -40,5 +40,10 @@ namespace PrivacyGuard.Interfaces.Repositories
         Task<VendorOffboarding?> GetOffboardingAsync(Guid organizationId, Guid vendorId, Guid offboardingId, CancellationToken ct = default);
 
         Task SaveChangesAsync(CancellationToken ct = default);
+
+        Task<bool> UserBelongsToOrgAsync(Guid organizationId, Guid userId, CancellationToken ct = default);
+        Task<List<Guid>> FilterValidSystemIdsAsync(Guid organizationId, IEnumerable<Guid> systemIds, CancellationToken ct = default);
+        Task<List<VendorReview>> GetOverdueScheduledReviewsAsync(DateTime utcNow, CancellationToken ct = default);
+        Task<int> RevokeVendorConnectedCredentialsAsync(Guid organizationId, IEnumerable<Guid> connectedSystemIds, CancellationToken ct = default);
     }
 }

@@ -31,9 +31,13 @@ namespace PrivacyGuard.Services
                 {
                     using var scope = _scopeFactory.CreateScope();
                     var vendorService = scope.ServiceProvider.GetRequiredService<IVendorGovernanceService>();
-                    var alerts = await vendorService.ProcessContractRenewalAlertsAsync(stoppingToken);
-                    if (alerts > 0)
-                        _logger.LogInformation("VendorContractAlertBackgroundService generated {Count} renewal alerts.", alerts);
+                    var (contractAlerts, overdueAlerts) = await vendorService.RunScheduledGovernanceChecksAsync(stoppingToken);
+                    if (contractAlerts > 0 || overdueAlerts > 0)
+                    {
+                        _logger.LogInformation(
+                            "VendorGovernance scheduled checks generated {ContractAlerts} contract alerts and {OverdueAlerts} overdue review alerts.",
+                            contractAlerts, overdueAlerts);
+                    }
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
                 catch (Exception ex) { _logger.LogError(ex, "Error in VendorContractAlertBackgroundService."); }
