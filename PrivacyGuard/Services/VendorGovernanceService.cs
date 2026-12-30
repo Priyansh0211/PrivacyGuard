@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -17,11 +18,22 @@ namespace PrivacyGuard.Services
     {
         private readonly IVendorGovernanceRepository _repository;
 
-        private static readonly HashSet<string> ValidLifecycleStatuses = new(StringComparer.OrdinalIgnoreCase)
-        {
-            "Requested", "DataAssessment", "PrivacyQuestionnaire", "RiskAssessment",
-            "LegalReview", "Approved", "Active", "Suspended", "Offboarding", "Offboarded", "Rejected"
-        };
+        // Strict Lifecycle Transition Matrix
+        private static readonly Dictionary<string, HashSet<string>> AllowedTransitions =
+            new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Requested"] = new(StringComparer.OrdinalIgnoreCase) { "DataAssessment", "Rejected" },
+                ["DataAssessment"] = new(StringComparer.OrdinalIgnoreCase) { "PrivacyQuestionnaire", "RiskAssessment", "Rejected" },
+                ["PrivacyQuestionnaire"] = new(StringComparer.OrdinalIgnoreCase) { "RiskAssessment", "Rejected" },
+                ["RiskAssessment"] = new(StringComparer.OrdinalIgnoreCase) { "LegalReview", "Rejected" },
+                ["LegalReview"] = new(StringComparer.OrdinalIgnoreCase) { "Approved", "RiskAssessment", "Rejected" },
+                ["Approved"] = new(StringComparer.OrdinalIgnoreCase) { "Active", "Suspended", "Rejected" },
+                ["Active"] = new(StringComparer.OrdinalIgnoreCase) { "Suspended", "Offboarding" },
+                ["Suspended"] = new(StringComparer.OrdinalIgnoreCase) { "Active", "Offboarding" },
+                ["Offboarding"] = new(StringComparer.OrdinalIgnoreCase) { "Offboarded" },
+                ["Offboarded"] = new(StringComparer.OrdinalIgnoreCase) { },
+                ["Rejected"] = new(StringComparer.OrdinalIgnoreCase) { "Requested" }
+            };
 
         public VendorGovernanceService(IVendorGovernanceRepository repository)
         {
@@ -74,6 +86,17 @@ namespace PrivacyGuard.Services
             if (await _repository.VendorCodeExistsAsync(organizationId, normalizedCode, ct))
                 throw new InvalidOperationException($"A vendor/processor with code '{normalizedCode}' already exists.");
 
+            // 1. Validate Business Owner belongs to this Organization
+            var ownerId = dto.BusinessOwnerUserId ?? actorUserId;
+            if (!await _repository.UserBelongsToOrgAsync(organizationId, ownerId, ct))
+                throw new InvalidOperationException("BusinessOwnerUserId does not belong to this organization.");
+
+            // 2. Validate Connected System IDs against DataSourceConfigs / DataInventories
+            var requestedSystems = dto.ConnectedSystemIds?.Distinct().ToList() ?? new List<Guid>();
+            var validSystems = await _repository.FilterValidSystemIdsAsync(organizationId, requestedSystems, ct);
+            if (requestedSystems.Count != validSystems.Count)
+                throw new InvalidOperationException("One or more ConnectedSystemIds do not exist in this organization's Data Sources or Data Inventory.");
+
             var now = DateTime.UtcNow;
             var country = string.IsNullOrWhiteSpace(dto.Country) ? "IN" : dto.Country.Trim().ToUpperInvariant();
 
@@ -91,10 +114,10 @@ namespace PrivacyGuard.Services
                 ServiceDescription = dto.ServiceDescription?.Trim(),
                 ProcessingPurposeSummary = dto.ProcessingPurposeSummary?.Trim(),
                 SharedDataCategoriesJson = JsonSerializer.Serialize(dto.SharedDataCategories ?? new List<string>()),
-                ConnectedSystemsJson = JsonSerializer.Serialize(dto.ConnectedSystemIds ?? new List<Guid>()),
+                ConnectedSystemsJson = JsonSerializer.Serialize(validSystems),
                 PrimaryContactName = dto.PrimaryContactName?.Trim(),
                 PrimaryContactEmail = dto.PrimaryContactEmail?.Trim(),
-                BusinessOwnerUserId = dto.BusinessOwnerUserId ?? actorUserId,
+                BusinessOwnerUserId = ownerId,
                 WebhookUrl = dto.WebhookUrl?.Trim(),
                 IsWebhookActive = dto.IsWebhookActive,
                 TimeoutSeconds = Math.Clamp(dto.TimeoutSeconds, 3, 60),
@@ -116,6 +139,17 @@ namespace PrivacyGuard.Services
             var vendor = await _repository.GetVendorForUpdateAsync(organizationId, vendorId, includeRelations: false, ct);
             if (vendor == null) return null;
 
+            if (dto.BusinessOwnerUserId.HasValue &&
+                !await _repository.UserBelongsToOrgAsync(organizationId, dto.BusinessOwnerUserId.Value, ct))
+            {
+                throw new InvalidOperationException("BusinessOwnerUserId does not belong to this organization.");
+            }
+
+            var requestedSystems = dto.ConnectedSystemIds?.Distinct().ToList() ?? new List<Guid>();
+            var validSystems = await _repository.FilterValidSystemIdsAsync(organizationId, requestedSystems, ct);
+            if (requestedSystems.Count != validSystems.Count)
+                throw new InvalidOperationException("One or more ConnectedSystemIds do not exist in this organization's Data Sources or Data Inventory.");
+
             vendor.Processor = dto.ProcessorName.Trim();
             vendor.Relationship = dto.Relationship.Trim();
             vendor.LegalName = dto.LegalName.Trim();
@@ -125,7 +159,7 @@ namespace PrivacyGuard.Services
             vendor.ServiceDescription = dto.ServiceDescription?.Trim();
             vendor.ProcessingPurposeSummary = dto.ProcessingPurposeSummary?.Trim();
             vendor.SharedDataCategoriesJson = JsonSerializer.Serialize(dto.SharedDataCategories ?? new List<string>());
-            vendor.ConnectedSystemsJson = JsonSerializer.Serialize(dto.ConnectedSystemIds ?? new List<Guid>());
+            vendor.ConnectedSystemsJson = JsonSerializer.Serialize(validSystems);
             vendor.PrimaryContactName = dto.PrimaryContactName?.Trim();
             vendor.PrimaryContactEmail = dto.PrimaryContactEmail?.Trim();
             vendor.BusinessOwnerUserId = dto.BusinessOwnerUserId ?? vendor.BusinessOwnerUserId;
@@ -142,20 +176,24 @@ namespace PrivacyGuard.Services
         public async Task<(bool Success, string Message, VendorDetailDto? Vendor)> TransitionLifecycleAsync(
             Guid organizationId, Guid vendorId, Guid actorUserId, TransitionVendorLifecycleDto dto, CancellationToken ct = default)
         {
-            var target = ValidLifecycleStatuses.FirstOrDefault(s =>
-                string.Equals(s, dto.TargetStatus?.Trim(), StringComparison.OrdinalIgnoreCase));
-
-            if (target == null)
-                return (false, $"Invalid lifecycle status '{dto.TargetStatus}'.", null);
-
             var vendor = await _repository.GetVendorForUpdateAsync(organizationId, vendorId, includeRelations: true, ct);
             if (vendor == null)
                 return (false, "Vendor not found.", null);
 
-            if (vendor.LifecycleStatus == "Offboarded")
-                return (false, "Cannot change lifecycle status of an already Offboarded vendor.", null);
+            var requestedTarget = dto.TargetStatus?.Trim() ?? string.Empty;
+            if (!AllowedTransitions.TryGetValue(vendor.LifecycleStatus, out var validTargets))
+                return (false, $"Current status '{vendor.LifecycleStatus}' cannot be transitioned.", null);
 
-            if (target == "Active")
+            var canonicalTarget = validTargets.FirstOrDefault(t =>
+                string.Equals(t, requestedTarget, StringComparison.OrdinalIgnoreCase));
+
+            if (canonicalTarget == null)
+            {
+                var allowedList = validTargets.Count > 0 ? string.Join(", ", validTargets) : "None (Terminal State)";
+                return (false, $"Invalid lifecycle transition from '{vendor.LifecycleStatus}' to '{requestedTarget}'. Allowed next states: {allowedList}.", null);
+            }
+
+            if (canonicalTarget == "Active")
             {
                 if (!vendor.RiskAssessments.Any(r => r.Status == "Approved"))
                     return (false, "Governance Gate: At least one approved Vendor Risk Assessment is required before activation.", null);
@@ -166,11 +204,11 @@ namespace PrivacyGuard.Services
                 vendor.NextPeriodicReviewDateUtc ??= DateTime.UtcNow.AddYears(1);
             }
 
-            vendor.LifecycleStatus = target;
+            vendor.LifecycleStatus = canonicalTarget;
             vendor.UpdatedAtUtc = DateTime.UtcNow;
             await _repository.SaveChangesAsync(ct);
 
-            return (true, $"Vendor lifecycle transitioned to '{target}'.", await GetVendorByIdAsync(organizationId, vendorId, ct));
+            return (true, $"Vendor lifecycle transitioned to '{canonicalTarget}'.", await GetVendorByIdAsync(organizationId, vendorId, ct));
         }
 
         public async Task<RiskAssessmentResponseDto> SubmitRiskAssessmentAsync(
@@ -178,6 +216,16 @@ namespace PrivacyGuard.Services
         {
             var vendor = await _repository.GetVendorForUpdateAsync(organizationId, vendorId, includeRelations: false, ct)
                 ?? throw new KeyNotFoundException("Vendor not found.");
+
+            // Validate Assigned Reviewer belongs to Organization
+            if (dto.AssignedReviewerUserId.HasValue)
+            {
+                if (dto.AssignedReviewerUserId.Value == submitterUserId)
+                    throw new InvalidOperationException("Submitter cannot assign themselves as the risk reviewer (Maker-Checker policy).");
+
+                if (!await _repository.UserBelongsToOrgAsync(organizationId, dto.AssignedReviewerUserId.Value, ct))
+                    throw new InvalidOperationException("AssignedReviewerUserId does not belong to this organization.");
+            }
 
             int totalWeight = dto.Questionnaire.Sum(q => Math.Max(1, q.Weight));
             double weightedSum = dto.Questionnaire.Sum(q => Math.Max(1, q.Weight) * Math.Clamp(q.ItemRiskScore, 0, 100));
@@ -380,10 +428,18 @@ namespace PrivacyGuard.Services
 
         public async Task<int> ProcessContractRenewalAlertsAsync(CancellationToken ct = default)
         {
-            var now = DateTime.UtcNow;
-            var candidates = await _repository.GetActiveOrExpiringContractsAsync(ct);
-            int alertsGenerated = 0;
+            var (contractAlerts, _) = await RunScheduledGovernanceChecksAsync(ct);
+            return contractAlerts;
+        }
 
+        public async Task<(int ContractAlerts, int OverdueReviewAlerts)> RunScheduledGovernanceChecksAsync(CancellationToken ct = default)
+        {
+            var now = DateTime.UtcNow;
+            int contractAlerts = 0;
+            int overdueReviewAlerts = 0;
+
+            // 1. Contract Renewal & Expiry Alerts
+            var candidates = await _repository.GetActiveOrExpiringContractsAsync(ct);
             foreach (var contract in candidates)
             {
                 if (contract.ExpiryDateUtc <= now)
@@ -415,7 +471,7 @@ namespace PrivacyGuard.Services
                                 IsRead = false,
                                 CreatedAtUtc = now
                             });
-                            alertsGenerated++;
+                            contractAlerts++;
                         }
 
                         contract.LastRenewalAlertSentAtUtc = now;
@@ -425,10 +481,40 @@ namespace PrivacyGuard.Services
                 }
             }
 
-            if (candidates.Count > 0)
+            // 2. Overdue Periodic Reviews Check & Reminder Notifications
+            var overdueReviews = await _repository.GetOverdueScheduledReviewsAsync(now, ct);
+            foreach (var review in overdueReviews)
+            {
+                bool newlyOverdue = review.Status != "Overdue";
+                review.Status = "Overdue";
+                review.UpdatedAtUtc = now;
+
+                if (newlyOverdue)
+                {
+                    var recipientId = review.ReviewerUserId ?? review.DataProcessor?.BusinessOwnerUserId;
+                    if (recipientId.HasValue)
+                    {
+                        _repository.AddNotification(new Notification
+                        {
+                            Id = Guid.NewGuid(),
+                            OrganizationId = review.OrganizationId,
+                            RecipientUserId = recipientId.Value,
+                            Title = $"Overdue Vendor Periodic Review: {review.DataProcessor?.Processor}",
+                            Message = $"The {review.ReviewType} review for vendor '{review.DataProcessor?.Processor}' was due on {review.ScheduledDateUtc:yyyy-MM-dd} and is now Overdue.",
+                            RelatedEntityType = "VendorReview",
+                            RelatedEntityId = review.VendorReviewId,
+                            IsRead = false,
+                            CreatedAtUtc = now
+                        });
+                        overdueReviewAlerts++;
+                    }
+                }
+            }
+
+            if (candidates.Count > 0 || overdueReviews.Count > 0)
                 await _repository.SaveChangesAsync(ct);
 
-            return alertsGenerated;
+            return (contractAlerts, overdueReviewAlerts);
         }
 
         public async Task<VendorReviewResponseDto> ScheduleReviewAsync(
@@ -436,6 +522,12 @@ namespace PrivacyGuard.Services
         {
             var vendor = await _repository.GetVendorForUpdateAsync(organizationId, vendorId, includeRelations: false, ct)
                 ?? throw new KeyNotFoundException("Vendor not found.");
+
+            if (dto.ReviewerUserId.HasValue &&
+                !await _repository.UserBelongsToOrgAsync(organizationId, dto.ReviewerUserId.Value, ct))
+            {
+                throw new InvalidOperationException("ReviewerUserId does not belong to this organization.");
+            }
 
             var now = DateTime.UtcNow;
             var review = new VendorReview
@@ -525,35 +617,75 @@ namespace PrivacyGuard.Services
         public async Task<(bool Success, string Message, VendorOffboardingResponseDto? Offboarding)> CompleteOffboardingAsync(
             Guid organizationId, Guid vendorId, Guid offboardingId, Guid verifiedByUserId, CompleteVendorOffboardingDto dto, CancellationToken ct = default)
         {
+            return await FinalizeOffboardingCoreAsync(
+                organizationId, vendorId, offboardingId, verifiedByUserId,
+                dto.ApiKeysAndWebhooksRevoked, dto.SystemAccessClosed,
+                dto.DeletionEvidenceUrl, dto.DeletionCertificateSha256,
+                dto.ClosureNotes, ct);
+        }
+
+        public async Task<(bool Success, string Message, VendorOffboardingResponseDto? Offboarding)> CompleteOffboardingWithFileAsync(
+            Guid organizationId, Guid vendorId, Guid offboardingId, Guid verifiedByUserId,
+            bool apiKeysAndWebhooksRevoked, bool systemAccessClosed, Stream? certificateStream,
+            string? certificateFileName, string? closureNotes, CancellationToken ct = default)
+        {
+            string? computedFileHash = null;
+            string? evidenceRef = null;
+
+            if (certificateStream != null)
+            {
+                using var sha = SHA256.Create();
+                var hashBytes = await sha.ComputeHashAsync(certificateStream, ct);
+                computedFileHash = Convert.ToHexString(hashBytes).ToLowerInvariant();
+                evidenceRef = $"uploaded://{offboardingId:N}/{Path.GetFileName(certificateFileName ?? "deletion-certificate.pdf")}";
+            }
+
+            return await FinalizeOffboardingCoreAsync(
+                organizationId, vendorId, offboardingId, verifiedByUserId,
+                apiKeysAndWebhooksRevoked, systemAccessClosed,
+                evidenceRef, computedFileHash, closureNotes, ct);
+        }
+
+        private async Task<(bool Success, string Message, VendorOffboardingResponseDto? Offboarding)> FinalizeOffboardingCoreAsync(
+            Guid organizationId, Guid vendorId, Guid offboardingId, Guid verifiedByUserId,
+            bool apiKeysAndWebhooksRevoked, bool systemAccessClosed,
+            string? deletionEvidenceUrl, string? deletionCertificateSha256,
+            string? closureNotes, CancellationToken ct)
+        {
             var offboarding = await _repository.GetOffboardingAsync(organizationId, vendorId, offboardingId, ct);
             if (offboarding == null)
                 return (false, "Offboarding record not found.", null);
 
-            if (!dto.ApiKeysAndWebhooksRevoked || !dto.SystemAccessClosed)
+            if (!apiKeysAndWebhooksRevoked || !systemAccessClosed)
                 return (false, "Both API/webhook revocation and system access closure must be confirmed.", null);
 
-            if (offboarding.DataDispositionAction != "NotApplicable" && string.IsNullOrWhiteSpace(dto.DeletionEvidenceUrl))
-                return (false, "DeletionEvidenceUrl (Certificate of Destruction / Data Return proof) is required.", null);
+            if (offboarding.DataDispositionAction != "NotApplicable" && string.IsNullOrWhiteSpace(deletionEvidenceUrl))
+                return (false, "Deletion certificate file or DeletionEvidenceUrl is required.", null);
+
+            if (offboarding.DataDispositionAction != "NotApplicable" && string.IsNullOrWhiteSpace(deletionCertificateSha256))
+                return (false, "Actual SHA-256 hash of the deletion certificate file is required.", null);
 
             var now = DateTime.UtcNow;
             offboarding.ApiKeysAndWebhooksRevoked = true;
             offboarding.SystemAccessClosed = true;
             offboarding.AccessClosedAtUtc = now;
-            offboarding.DeletionEvidenceUrl = dto.DeletionEvidenceUrl?.Trim();
-            offboarding.DeletionCertificateSha256 = !string.IsNullOrWhiteSpace(dto.DeletionCertificateSha256)
-                ? dto.DeletionCertificateSha256.Trim().ToLowerInvariant()
-                : ComputeSha256($"{offboarding.VendorOffboardingId}:{vendorId}:{dto.DeletionEvidenceUrl}:{now:O}");
+            offboarding.DeletionEvidenceUrl = deletionEvidenceUrl?.Trim();
+            offboarding.DeletionCertificateSha256 = deletionCertificateSha256?.Trim().ToLowerInvariant();
             offboarding.DataDeletionVerifiedAtUtc = now;
             offboarding.VerifiedByUserId = verifiedByUserId;
-            offboarding.ClosureNotes = dto.ClosureNotes?.Trim();
+            offboarding.ClosureNotes = closureNotes?.Trim();
             offboarding.Status = "VerifiedAndClosed";
             offboarding.CompletedAtUtc = now;
 
+            int revokedCredentialsCount = 0;
             if (offboarding.DataProcessor != null)
             {
                 offboarding.DataProcessor.IsWebhookActive = false;
                 offboarding.DataProcessor.LifecycleStatus = "Offboarded";
                 offboarding.DataProcessor.UpdatedAtUtc = now;
+
+                var connectedIds = DeserializeList<Guid>(offboarding.DataProcessor.ConnectedSystemsJson);
+                revokedCredentialsCount = await _repository.RevokeVendorConnectedCredentialsAsync(organizationId, connectedIds, ct);
             }
 
             var activeContracts = await _repository.GetVendorActiveContractsAsync(organizationId, vendorId, ct);
@@ -564,7 +696,7 @@ namespace PrivacyGuard.Services
             }
 
             await _repository.SaveChangesAsync(ct);
-            return (true, "Vendor offboarding verified and closed.", MapOffboardingToDto(offboarding));
+            return (true, $"Vendor offboarding verified and closed (Revoked {revokedCredentialsCount} linked API credentials).", MapOffboardingToDto(offboarding));
         }
 
         private static VendorDetailDto MapVendorToDetailDto(DataProcessor v) => new()
@@ -694,12 +826,6 @@ namespace PrivacyGuard.Services
             if (string.IsNullOrWhiteSpace(json)) return new List<T>();
             try { return JsonSerializer.Deserialize<List<T>>(json) ?? new List<T>(); }
             catch { return new List<T>(); }
-        }
-
-        private static string ComputeSha256(string input)
-        {
-            var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(input));
-            return Convert.ToHexString(bytes).ToLowerInvariant();
         }
     }
 }

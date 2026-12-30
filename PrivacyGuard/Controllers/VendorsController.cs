@@ -270,5 +270,28 @@ namespace PrivacyGuard.Controllers
                 return this.HandleException(ex);
             }
         }
+
+        [HttpPost("{vendorId:guid}/offboarding/{offboardingId:guid}/complete-with-file")]
+        [HasPermission("Vendor.Offboard")]
+        [Consumes("multipart/form-data")]
+        public async Task<IActionResult> CompleteOffboardingWithFile(
+            Guid vendorId,
+            Guid offboardingId,
+            [FromForm] bool apiKeysAndWebhooksRevoked,
+            [FromForm] bool systemAccessClosed,
+            [FromForm] string? closureNotes,
+            IFormFile? certificateFile,
+            CancellationToken ct)
+        {
+            if (!TryGetContext(out var orgId, out var userId)) return Unauthorized();
+
+            await using var stream = certificateFile?.OpenReadStream();
+            var (success, message, offboarding) = await _vendorService.CompleteOffboardingWithFileAsync(
+                orgId, vendorId, offboardingId, userId,
+                apiKeysAndWebhooksRevoked, systemAccessClosed,
+                stream, certificateFile?.FileName, closureNotes, ct);
+
+            return success ? Ok(new { message, offboarding }) : BadRequest(new { message });
+        }
     }
 }
