@@ -28,21 +28,28 @@ namespace PrivacyGuard.Controllers
         [RequestSizeLimit(IngestionWebhookService.MaxBodyBytes)]
         public async Task<IActionResult> Batch(CancellationToken ct)
         {
-            // The signature is checked on the raw bytes, before anything is parsed.
-            using var buffer = new MemoryStream();
-            await Request.Body.CopyToAsync(buffer, ct);
+            try
+            {
+                // The signature is checked on the raw bytes, before anything is parsed.
+                using var buffer = new MemoryStream();
+                await Request.Body.CopyToAsync(buffer, ct);
 
-            var result = await _webhook.ReceiveBatchAsync(
-                Request.Headers["X-Provider-Key"].ToString(),
-                Request.Headers["X-Kavach-Timestamp"].ToString(),
-                Request.Headers["X-Kavach-Signature"].ToString(),
-                Request.Headers.ContentEncoding.ToString(),
-                buffer.ToArray(),
-                ct);
+                var result = await _webhook.ReceiveBatchAsync(
+                    Request.Headers["X-Provider-Key"].ToString(),
+                    Request.Headers["X-Kavach-Timestamp"].ToString(),
+                    Request.Headers["X-Kavach-Signature"].ToString(),
+                    Request.Headers.ContentEncoding.ToString(),
+                    buffer.ToArray(),
+                    ct);
 
-            if (result.RetryAfterSeconds.HasValue)
-                Response.Headers["Retry-After"] = result.RetryAfterSeconds.Value.ToString();
-            return StatusCode(result.StatusCode, result.Body);
+                if (result.RetryAfterSeconds.HasValue)
+                    Response.Headers["Retry-After"] = result.RetryAfterSeconds.Value.ToString();
+                return StatusCode(result.StatusCode, result.Body);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
     }
 }

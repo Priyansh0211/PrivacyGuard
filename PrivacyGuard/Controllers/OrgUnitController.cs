@@ -65,16 +65,27 @@ namespace PrivacyGuard.Controllers
             {
                 return MapOrgUnitException(ex);
             }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("hierarchy")]
         [HasPermission("OrgUnit.View")]
         public async Task<IActionResult> GetHierarchy()
         {
-            if (!TryGetClaimData(out var orgId, out var orgUnitId, out var role)) return Forbid();
+            try
+            {
+                if (!TryGetClaimData(out var orgId, out var orgUnitId, out var role)) return Forbid();
 
-            var tree = await _service.GetHierarchyAsync(orgId, role, orgUnitId);
-            return Ok(tree);
+                var tree = await _service.GetHierarchyAsync(orgId, role, orgUnitId);
+                return Ok(tree);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPut("{id:guid}/deactivate")]
@@ -92,6 +103,10 @@ namespace PrivacyGuard.Controllers
             catch (InvalidOperationException ex)
             {
                 return MapOrgUnitException(ex);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
             }
         }
 
@@ -111,6 +126,10 @@ namespace PrivacyGuard.Controllers
             {
                 return MapOrgUnitException(ex);
             }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPut("{id:guid}")]
@@ -129,6 +148,10 @@ namespace PrivacyGuard.Controllers
             {
                 return MapOrgUnitException(ex);
             }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpDelete("{id:guid}")]
@@ -146,6 +169,10 @@ namespace PrivacyGuard.Controllers
             catch (InvalidOperationException ex)
             {
                 return MapOrgUnitException(ex);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
             }
         }
     }

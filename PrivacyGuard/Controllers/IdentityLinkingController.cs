@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -38,8 +39,15 @@ namespace PrivacyGuard.Controllers
         [HasPermission("IdentityMap.Manage")]
         public async Task<IActionResult> Discover(Guid dataPrincipalId, [FromQuery] Guid? dataSourceId, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () => Ok(await _service.DiscoverAsync(orgId, dataPrincipalId, dataSourceId, ct)));
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () => Ok(await _service.DiscoverAsync(orgId, dataPrincipalId, dataSourceId, ct)));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>Link the key of one candidate from a discovery result.</summary>
@@ -47,8 +55,15 @@ namespace PrivacyGuard.Controllers
         [HasPermission("IdentityMap.Manage")]
         public async Task<IActionResult> Confirm([FromBody] ConfirmIdentityLinkRequest request, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () => Ok(await _service.ConfirmAsync(orgId, request, ct)));
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () => Ok(await _service.ConfirmAsync(orgId, request, ct)));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         private async Task<IActionResult> Run(Func<Task<IActionResult>> action)

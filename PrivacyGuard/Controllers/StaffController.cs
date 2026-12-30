@@ -6,6 +6,7 @@ using PrivacyGuard.Interfaces.Services;
 using System;
 using System.Security.Claims;
 using System.Threading.Tasks;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -32,36 +33,50 @@ namespace PrivacyGuard.Controllers
         [HasPermission("Users.Create")]
         public async Task<IActionResult> CreateStaff([FromBody] CreateStaffDto dto)
         {
-            var orgIdClaim = User.FindFirst("OrganizationId");
-            if (orgIdClaim == null || !Guid.TryParse(orgIdClaim.Value, out var organizationId))
+            try
             {
-                return Forbid();
+                var orgIdClaim = User.FindFirst("OrganizationId");
+                if (orgIdClaim == null || !Guid.TryParse(orgIdClaim.Value, out var organizationId))
+                {
+                    return Forbid();
+                }
+
+                GetCallerContext(out var callerUserId, out var callerRole, out var callerUnitId);
+
+                var result = await _staffService.CreateStaffAsync(dto, organizationId, callerUserId, callerRole, callerUnitId);
+
+                if (!result.IsSuccess)
+                {
+                    return BadRequest(new { Message = result.ErrorMessage });
+                }
+
+                return Ok(new { Message = "Staff created successfully", Data = result.Staff });
             }
-
-            GetCallerContext(out var callerUserId, out var callerRole, out var callerUnitId);
-
-            var result = await _staffService.CreateStaffAsync(dto, organizationId, callerUserId, callerRole, callerUnitId);
-
-            if (!result.IsSuccess)
+            catch (Exception ex)
             {
-                return BadRequest(new { Message = result.ErrorMessage });
+                return this.HandleException(ex);
             }
-
-            return Ok(new { Message = "Staff created successfully", Data = result.Staff });
         }
 
         [HttpGet]
         [HasPermission("Users.View")]
         public async Task<IActionResult> GetStaffList()
         {
-            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (!Guid.TryParse(orgIdClaim, out var organizationId)) return Forbid();
+            try
+            {
+                var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
+                if (!Guid.TryParse(orgIdClaim, out var organizationId)) return Forbid();
 
-            GetCallerContext(out _, out var callerRole, out var callerUnitId);
+                GetCallerContext(out _, out var callerRole, out var callerUnitId);
 
-            var staffList = await _staffService.GetStaffListAsync(organizationId, callerRole, callerUnitId);
+                var staffList = await _staffService.GetStaffListAsync(organizationId, callerRole, callerUnitId);
 
-            return Ok(staffList);
+                return Ok(staffList);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
     }
 }

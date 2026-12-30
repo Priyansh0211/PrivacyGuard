@@ -5,6 +5,7 @@ using PrivacyGuard.Interfaces.Services;
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -36,34 +37,48 @@ namespace PrivacyGuard.Controllers
         [HasPermission("Notice.ReadPublic")] // UPDATE: Specific permission for Data Principals
         public async Task<IActionResult> GetAllActiveNotices([FromQuery] string lang = "en")
         {
-            var claim = GetOrgIdClaim();
-            if (!claim.isValid)
-                return Unauthorized(new { message = "Invalid or missing Organization Token." });
+            try
+            {
+                var claim = GetOrgIdClaim();
+                if (!claim.isValid)
+                    return Unauthorized(new { message = "Invalid or missing Organization Token." });
 
-            // Yeh service ab seedha naye NoticeTemplates table se data layegi
-            var notices = await _noticeService.GetAllActiveNoticesAsync(claim.orgId, lang);
+                // Yeh service ab seedha naye NoticeTemplates table se data layegi
+                var notices = await _noticeService.GetAllActiveNoticesAsync(claim.orgId, lang);
 
-            if (notices == null || notices.Count == 0)
-                return NotFound(new { message = "No active notices found." });
+                if (notices == null || notices.Count == 0)
+                    return NotFound(new { message = "No active notices found." });
 
-            return Ok(notices);
+                return Ok(notices);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("{code}")]
         [HasPermission("Notice.ReadPublic")] // UPDATE: Specific permission for Data Principals
         public async Task<IActionResult> GetActiveNotice(string code, [FromQuery] string lang = "en")
         {
-            var claim = GetOrgIdClaim();
-            if (!claim.isValid)
-                return Unauthorized(new { message = "Invalid or missing Organization Token." });
+            try
+            {
+                var claim = GetOrgIdClaim();
+                if (!claim.isValid)
+                    return Unauthorized(new { message = "Invalid or missing Organization Token." });
 
-            // Yeh service ab seedha naye NoticeTemplates table se data layegi
-            var result = await _noticeService.GetActiveNoticeForPrincipalAsync(code, lang, claim.orgId);
+                // Yeh service ab seedha naye NoticeTemplates table se data layegi
+                var result = await _noticeService.GetActiveNoticeForPrincipalAsync(code, lang, claim.orgId);
 
-            if (result == null)
-                return NotFound(new { message = "Active privacy notice not found." });
+                if (result == null)
+                    return NotFound(new { message = "Active privacy notice not found." });
 
-            return Ok(result);
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
     }
 }

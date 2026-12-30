@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.DTOs;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -31,22 +32,36 @@ namespace PrivacyGuard.Controllers
         [HasPermission("DataSource.View")]
         public async Task<IActionResult> GetAll([FromQuery] Guid? orgUnitId, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId))
-                return BadRequest(new { message = "OrganizationId claim missing in token." });
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId))
+                    return BadRequest(new { message = "OrganizationId claim missing in token." });
 
-            var list = await _dataSourceService.GetAllAsync(orgId, orgUnitId, ct);
-            return Ok(list);
+                var list = await _dataSourceService.GetAllAsync(orgId, orgUnitId, ct);
+                return Ok(list);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("{id:guid}")]
         [HasPermission("DataSource.View")]
         public async Task<IActionResult> GetById(Guid id, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId))
-                return BadRequest(new { message = "OrganizationId claim missing in token." });
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId))
+                    return BadRequest(new { message = "OrganizationId claim missing in token." });
 
-            var item = await _dataSourceService.GetByIdAsync(id, orgId, ct);
-            return item == null ? NotFound() : Ok(item);
+                var item = await _dataSourceService.GetByIdAsync(id, orgId, ct);
+                return item == null ? NotFound() : Ok(item);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost]
@@ -68,6 +83,10 @@ namespace PrivacyGuard.Controllers
             catch (InvalidOperationException ex)
             {
                 return Conflict(new { message = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
             }
         }
 
@@ -91,17 +110,28 @@ namespace PrivacyGuard.Controllers
             {
                 return Conflict(new { message = ex.Message });
             }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpDelete("{id:guid}")]
         [HasPermission("DataSource.Manage")]
         public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId))
-                return BadRequest(new { message = "OrganizationId claim missing in token." });
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId))
+                    return BadRequest(new { message = "OrganizationId claim missing in token." });
 
-            var deleted = await _dataSourceService.DeleteAsync(id, orgId, ct);
-            return deleted ? NoContent() : NotFound();
+                var deleted = await _dataSourceService.DeleteAsync(id, orgId, ct);
+                return deleted ? NoContent() : NotFound();
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>
@@ -131,6 +161,10 @@ namespace PrivacyGuard.Controllers
             {
                 return Conflict(new { message = ex.Message });
             }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>Step 8: one Direct DB data source per chosen database of one server (max 50). Per-database results.</summary>
@@ -157,6 +191,10 @@ namespace PrivacyGuard.Controllers
             {
                 return Conflict(new { message = ex.Message });
             }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>
@@ -182,6 +220,10 @@ namespace PrivacyGuard.Controllers
             {
                 return BadRequest(new { message = ex.Message });
             }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("{id:guid}/test-connection")]
@@ -199,6 +241,10 @@ namespace PrivacyGuard.Controllers
             catch (KeyNotFoundException ex)
             {
                 return NotFound(new { message = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
             }
         }
     }
