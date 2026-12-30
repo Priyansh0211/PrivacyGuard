@@ -4,6 +4,7 @@ using PrivacyGuard.DTOs;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Filters; // 🚨 Naya Custom Filter Import Kiya
 using System.Security.Claims;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -36,56 +37,84 @@ namespace PrivacyGuard.Controllers
         [HasPermission("DPIA.View")]
         public async Task<IActionResult> GetAllDpia()
         {
-            var orgId = GetOrganizationId();
-            if (orgId == Guid.Empty) return Unauthorized("Invalid Organization.");
+            try
+            {
+                var orgId = GetOrganizationId();
+                if (orgId == Guid.Empty) return Unauthorized("Invalid Organization.");
 
-            var records = await _dpiaService.GetAllDpiaAsync(orgId);
-            return Ok(records);
+                var records = await _dpiaService.GetAllDpiaAsync(orgId);
+                return Ok(records);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("{id}")]
         [HasPermission("DPIA.View")]
         public async Task<IActionResult> GetDpiaDetails(Guid id)
         {
-            var orgId = GetOrganizationId();
-            if (orgId == Guid.Empty) return Unauthorized("Invalid Organization.");
+            try
+            {
+                var orgId = GetOrganizationId();
+                if (orgId == Guid.Empty) return Unauthorized("Invalid Organization.");
 
-            var record = await _dpiaService.GetDpiaByIdAsync(id, orgId);
-            if (record == null) return NotFound("Record not found or unauthorized access.");
+                var record = await _dpiaService.GetDpiaByIdAsync(id, orgId);
+                if (record == null) return NotFound("Record not found or unauthorized access.");
 
-            return Ok(record);
+                return Ok(record);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("create")]
         [HasPermission("DPIA.Create")]
         public async Task<IActionResult> CreateDpia([FromBody] CreateDpiaDto dto)
         {
-            var orgId = GetOrganizationId();
-            var userId = GetUserId();
+            try
+            {
+                var orgId = GetOrganizationId();
+                var userId = GetUserId();
 
-            if (orgId == Guid.Empty || string.IsNullOrEmpty(userId))
-                return Unauthorized("Invalid security token.");
+                if (orgId == Guid.Empty || string.IsNullOrEmpty(userId))
+                    return Unauthorized("Invalid security token.");
 
-            var record = await _dpiaService.CreateDpiaAsync(dto, userId, orgId);
-            return Ok(new { message = "DPIA Record created successfully.", data = record });
+                var record = await _dpiaService.CreateDpiaAsync(dto, userId, orgId);
+                return Ok(new { message = "DPIA Record created successfully.", data = record });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPut("{id}/review")]
         [HasPermission("DPIA.Approve")]
         public async Task<IActionResult> ReviewDpia(Guid id, [FromBody] ReviewDpiaDto dto)
         {
-            var orgId = GetOrganizationId();
-            var reviewerId = GetUserId(); // DPO ka UserId
+            try
+            {
+                var orgId = GetOrganizationId();
+                var reviewerId = GetUserId(); // DPO ka UserId
 
-            if (orgId == Guid.Empty || string.IsNullOrEmpty(reviewerId))
-                return Unauthorized("Invalid security token.");
+                if (orgId == Guid.Empty || string.IsNullOrEmpty(reviewerId))
+                    return Unauthorized("Invalid security token.");
 
-            var result = await _dpiaService.ReviewDpiaAsync(id, orgId, dto, reviewerId);
+                var result = await _dpiaService.ReviewDpiaAsync(id, orgId, dto, reviewerId);
 
-            if(!result.IsSuccess)
-                return BadRequest(new { message = result.ErrorMessage });
+                if(!result.IsSuccess)
+                    return BadRequest(new { message = result.ErrorMessage });
 
-            return Ok(new {success = true , message = $"DPIA {dto.Action} processed successfully." });
+                return Ok(new {success = true , message = $"DPIA {dto.Action} processed successfully." });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
     }
 }

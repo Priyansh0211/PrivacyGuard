@@ -5,6 +5,7 @@ using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
 using System;
 using System.Threading.Tasks;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -32,43 +33,64 @@ namespace PrivacyGuard.Controllers
         [HasPermission("RetentionPolicy.View")]
         public async Task<IActionResult> GetAllPolicies()
         {
-            var orgId = GetOrganizationId();
-            if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
+            try
+            {
+                var orgId = GetOrganizationId();
+                if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
 
-            var policies = await _retentionPolicyService.GetAllPoliciesAsync(orgId);
-            return Ok(policies);
+                var policies = await _retentionPolicyService.GetAllPoliciesAsync(orgId);
+                return Ok(policies);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("{id}")]
         [HasPermission("RetentionPolicy.View")]
         public async Task<IActionResult> GetPolicyById(Guid id)
         {
-            var orgId = GetOrganizationId();
-            if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
+            try
+            {
+                var orgId = GetOrganizationId();
+                if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
 
-            var policy = await _retentionPolicyService.GetPolicyByIdAsync(id, orgId);
-            if (policy == null) return NotFound(new { Message = $"Policy with ID {id} not found." });
+                var policy = await _retentionPolicyService.GetPolicyByIdAsync(id, orgId);
+                if (policy == null) return NotFound(new { Message = $"Policy with ID {id} not found." });
 
-            return Ok(policy);
+                return Ok(policy);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost]
         [HasPermission("RetentionPolicy.Manage")]
         public async Task<IActionResult> CreatePolicy([FromBody] CreateRetentionPolicyDto dto)
         {
-            if (!ModelState.IsValid) return BadRequest(ModelState);
-
-            var orgId = GetOrganizationId();
-            if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
-
             try
             {
-                var createdPolicy = await _retentionPolicyService.CreatePolicyAsync(dto, orgId);
-                return CreatedAtAction(nameof(GetPolicyById), new { id = createdPolicy.PolicyId }, createdPolicy);
+                if (!ModelState.IsValid) return BadRequest(ModelState);
+
+                var orgId = GetOrganizationId();
+                if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
+
+                try
+                {
+                    var createdPolicy = await _retentionPolicyService.CreatePolicyAsync(dto, orgId);
+                    return CreatedAtAction(nameof(GetPolicyById), new { id = createdPolicy.PolicyId }, createdPolicy);
+                }
+                catch (ArgumentException ex)
+                {
+                    return BadRequest(new { Message = ex.Message });
+                }
             }
-            catch (ArgumentException ex)
+            catch (Exception ex)
             {
-                return BadRequest(new { Message = ex.Message });
+                return this.HandleException(ex);
             }
         }
 
@@ -76,21 +98,28 @@ namespace PrivacyGuard.Controllers
         [HasPermission("RetentionPolicy.Manage")]
         public async Task<IActionResult> UpdatePolicy(Guid id, [FromBody] UpdateRetentionPolicyDto dto)
         {
-            if (!ModelState.IsValid) return BadRequest(ModelState);
-
-            var orgId = GetOrganizationId();
-            if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
-
             try
             {
-                var updatedPolicy = await _retentionPolicyService.UpdatePolicyAsync(id, dto, orgId);
-                if (updatedPolicy == null) return NotFound(new { Message = "Policy not found or you don't have access." });
+                if (!ModelState.IsValid) return BadRequest(ModelState);
 
-                return Ok(updatedPolicy);
+                var orgId = GetOrganizationId();
+                if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
+
+                try
+                {
+                    var updatedPolicy = await _retentionPolicyService.UpdatePolicyAsync(id, dto, orgId);
+                    if (updatedPolicy == null) return NotFound(new { Message = "Policy not found or you don't have access." });
+
+                    return Ok(updatedPolicy);
+                }
+                catch (ArgumentException ex)
+                {
+                    return BadRequest(new { Message = ex.Message });
+                }
             }
-            catch (ArgumentException ex)
+            catch (Exception ex)
             {
-                return BadRequest(new { Message = ex.Message });
+                return this.HandleException(ex);
             }
         }
 
@@ -98,85 +127,127 @@ namespace PrivacyGuard.Controllers
         [HasPermission("RetentionPolicy.Manage")]
         public async Task<IActionResult> DeletePolicy(Guid id)
         {
-            var orgId = GetOrganizationId();
-            if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
+            try
+            {
+                var orgId = GetOrganizationId();
+                if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
 
-            var success = await _retentionPolicyService.DeletePolicyAsync(id, orgId);
-            if (!success) return NotFound(new { Message = "Policy not found." });
+                var success = await _retentionPolicyService.DeletePolicyAsync(id, orgId);
+                if (!success) return NotFound(new { Message = "Policy not found." });
 
-            return NoContent();
+                return NoContent();
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("metrics")]
         [HasPermission("RetentionPolicy.View")]
         public async Task<IActionResult> GetMetrics()
         {
-            var orgId = GetOrganizationId();
-            if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
+            try
+            {
+                var orgId = GetOrganizationId();
+                if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
 
-            var metrics = await _retentionPolicyService.GetDashboardMetricsAsync(orgId);
-            return Ok(metrics);
+                var metrics = await _retentionPolicyService.GetDashboardMetricsAsync(orgId);
+                return Ok(metrics);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("queue")]
         [HasPermission("RetentionPolicy.View")]
         public async Task<IActionResult> GetErasureQueue()
         {
-            var orgId = GetOrganizationId();
-            if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
+            try
+            {
+                var orgId = GetOrganizationId();
+                if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
 
-            var queueList = await _retentionPolicyService.GetErasureQueueAsync(orgId);
-            return Ok(queueList);
+                var queueList = await _retentionPolicyService.GetErasureQueueAsync(orgId);
+                return Ok(queueList);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("erased")]
         [HasPermission("RetentionPolicy.View")]
         public async Task<IActionResult> GetErasedRecords()
         {
-            var orgId = GetOrganizationId();
-            if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
+            try
+            {
+                var orgId = GetOrganizationId();
+                if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
 
-            var erasedRecords = await _retentionPolicyService.GetErasedRecordsAsync(orgId);
-            return Ok(erasedRecords);
+                var erasedRecords = await _retentionPolicyService.GetErasedRecordsAsync(orgId);
+                return Ok(erasedRecords);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPatch("legal-hold/{dataPrincipalId}")]
         [HasPermission("RetentionPolicy.Manage")]
         public async Task<IActionResult> SetLegalHold(Guid dataPrincipalId, [FromBody] LegalHoldRequestDto dto)
         {
-            if (!ModelState.IsValid) return BadRequest(ModelState);
-
-            var orgId = GetOrganizationId();
-            if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
-
-            var updated = await _retentionPolicyService.SetLegalHoldAsync(dataPrincipalId, orgId, dto);
-            if (!updated) return NotFound(new { Message = "DataPrincipal not found in your organization." });
-
-            return Ok(new
+            try
             {
-                Message = dto.IsOnLegalHold ? "Legal hold applied." : "Legal hold removed.",
-                DataPrincipalId = dataPrincipalId,
-                IsOnLegalHold = dto.IsOnLegalHold,
-                Reason = dto.IsOnLegalHold ? dto.Reason?.Trim() : null
-            });
+                if (!ModelState.IsValid) return BadRequest(ModelState);
+
+                var orgId = GetOrganizationId();
+                if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
+
+                var updated = await _retentionPolicyService.SetLegalHoldAsync(dataPrincipalId, orgId, dto);
+                if (!updated) return NotFound(new { Message = "DataPrincipal not found in your organization." });
+
+                return Ok(new
+                {
+                    Message = dto.IsOnLegalHold ? "Legal hold applied." : "Legal hold removed.",
+                    DataPrincipalId = dataPrincipalId,
+                    IsOnLegalHold = dto.IsOnLegalHold,
+                    Reason = dto.IsOnLegalHold ? dto.Reason?.Trim() : null
+                });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("run")]
         [HasPermission("RetentionPolicy.Manage")]
         public async Task<IActionResult> RunRetentionJobNow()
         {
-            var orgId = GetOrganizationId();
-            if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
-
-            var processedCount = await _retentionPolicyService.ExecuteErasureJobForOrganizationAsync(orgId);
-            var sweep = await _retentionSweepService.QueueExternalSweepsAsync(orgId);
-            return Ok(new
+            try
             {
-                Message = "Retention and erasure job executed.",
-                ProcessedRecords = processedCount,
-                ExternalSweep = sweep,
-                ExecutedAtUtc = DateTime.UtcNow
-            });
+                var orgId = GetOrganizationId();
+                if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
+
+                var processedCount = await _retentionPolicyService.ExecuteErasureJobForOrganizationAsync(orgId);
+                var sweep = await _retentionSweepService.QueueExternalSweepsAsync(orgId);
+                return Ok(new
+                {
+                    Message = "Retention and erasure job executed.",
+                    ProcessedRecords = processedCount,
+                    ExternalSweep = sweep,
+                    ExecutedAtUtc = DateTime.UtcNow
+                });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>
@@ -188,10 +259,17 @@ namespace PrivacyGuard.Controllers
         [HasPermission("RetentionPolicy.Manage")]
         public async Task<IActionResult> QueueExternalSweeps(CancellationToken ct)
         {
-            var orgId = GetOrganizationId();
-            if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
+            try
+            {
+                var orgId = GetOrganizationId();
+                if (orgId == Guid.Empty) return Unauthorized("Organization context missing.");
 
-            return Ok(await _retentionSweepService.QueueExternalSweepsAsync(orgId, ct));
+                return Ok(await _retentionSweepService.QueueExternalSweepsAsync(orgId, ct));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
     }
 }

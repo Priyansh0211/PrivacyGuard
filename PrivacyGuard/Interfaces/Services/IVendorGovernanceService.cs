@@ -112,5 +112,12 @@ namespace PrivacyGuard.Interfaces.Services
             Guid verifiedByUserId,
             CompleteVendorOffboardingDto dto,
             CancellationToken ct = default);
+
+        Task<(int ContractAlerts, int OverdueReviewAlerts)> RunScheduledGovernanceChecksAsync(CancellationToken ct = default);
+
+        Task<(bool Success, string Message, VendorOffboardingResponseDto? Offboarding)> CompleteOffboardingWithFileAsync(
+            Guid organizationId, Guid vendorId, Guid offboardingId, Guid verifiedByUserId,
+            bool apiKeysAndWebhooksRevoked, bool systemAccessClosed, Stream? certificateStream,
+            string? certificateFileName, string? closureNotes, CancellationToken ct = default);
     }
 }

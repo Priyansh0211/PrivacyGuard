@@ -1,12 +1,12 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Filters;
 using System;
 using System.Security.Claims;
 using System.Threading.Tasks;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -31,7 +31,14 @@ namespace PrivacyGuard.Controllers
                 var campaign = await _campaignService.CreateCampaignAsync(dto, Guid.Parse(orgIdStr));
                 return Ok(new { message = "Campaign created successfully.", campaignId = campaign.CampaignId });
             }
-            catch (Exception ex) { return BadRequest(new { error = ex.Message }); }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new { error = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("my-pending")]
@@ -47,16 +54,10 @@ namespace PrivacyGuard.Controllers
                 var campaigns = await _campaignService.GetMyActiveCampaignsAsync(Guid.Parse(orgIdStr), Guid.Parse(actorIdStr), userRole, IsInternalUser());
                         return Ok(campaigns);
             }
-            catch (DbUpdateException ex)
+            catch (Exception ex)
             {
-                return BadRequest(new
-                {
-                    error = ex.Message,
-                    innerError = ex.InnerException?.Message,
-                    rootError = ex.InnerException?.InnerException?.Message
-                });
+                return this.HandleException(ex);
             }
-            catch (Exception ex) { return BadRequest(new { error = ex.Message }); }
         }
 
         [HttpPost("respond")]
@@ -71,54 +72,80 @@ namespace PrivacyGuard.Controllers
                 var response = await _campaignService.SubmitCampaignResponseAsync(dto, Guid.Parse(actorIdStr), Guid.Parse(orgIdStr), IsInternalUser());
                 return Ok(new { message = "Response recorded successfully.", responseStatus = response.ResponseStatus });
             }
-            catch (DbUpdateException ex)
+            catch (InvalidOperationException ex)
             {
-                return BadRequest(new
-                {
-                    error = ex.Message,
-                    innerError = ex.InnerException?.Message,
-                    rootError = ex.InnerException?.InnerException?.Message
-                });
+                return BadRequest(new { error = ex.Message });
             }
-            catch (Exception ex) { return BadRequest(new { error = ex.Message }); }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("audiences")]
         [HasPermission("Campaigns.Create")]
         public async Task<IActionResult> GetAudienceList([FromQuery] string type = "customer")
         {
-            var orgIdStr = User.FindFirstValue("OrganizationId");
-            if (string.IsNullOrEmpty(orgIdStr)) return Unauthorized();
-            var audiences = await _campaignService.GetAudienceListAsync(Guid.Parse(orgIdStr), type);
-            return Ok(audiences);
+            try
+            {
+                var orgIdStr = User.FindFirstValue("OrganizationId");
+                if (string.IsNullOrEmpty(orgIdStr)) return Unauthorized();
+                var audiences = await _campaignService.GetAudienceListAsync(Guid.Parse(orgIdStr), type);
+                return Ok(audiences);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("link-audience")]
         [HasPermission("Campaigns.Create")]
         public async Task<IActionResult> LinkAudience([FromBody] LinkAudienceRequestDto request)
         {
-            var success = await _campaignService.AssignAudienceAsync(request);
-            if (!success) return BadRequest(new { message = "No valid Audience selected." });
-            return Ok(new { message = "Audience successfully linked to the campaign!" });
+            try
+            {
+                var success = await _campaignService.AssignAudienceAsync(request);
+                if (!success) return BadRequest(new { message = "No valid Audience selected." });
+                return Ok(new { message = "Audience successfully linked to the campaign!" });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("all")]
         [HasPermission("Campaigns.View")]
         public async Task<IActionResult> GetAllCampaigns()
         {
-            var orgIdStr = User.FindFirstValue("OrganizationId");
-            if (string.IsNullOrEmpty(orgIdStr)) return Unauthorized();
-            return Ok(await _campaignService.GetAllCampaignsAsync(Guid.Parse(orgIdStr)));
+            try
+            {
+                var orgIdStr = User.FindFirstValue("OrganizationId");
+                if (string.IsNullOrEmpty(orgIdStr)) return Unauthorized();
+                return Ok(await _campaignService.GetAllCampaignsAsync(Guid.Parse(orgIdStr)));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("{id}/stats")]
         [HasPermission("Campaigns.View")]
         public async Task<IActionResult> GetCampaignStats(Guid id)
         {
-            var orgIdStr = User.FindFirstValue("OrganizationId");
-            if (string.IsNullOrEmpty(orgIdStr)) return Unauthorized();
-            var stats = await _campaignService.GetCampaignStatsAsync(id, Guid.Parse(orgIdStr));
-            return Ok(stats);
+            try
+            {
+                var orgIdStr = User.FindFirstValue("OrganizationId");
+                if (string.IsNullOrEmpty(orgIdStr)) return Unauthorized();
+                var stats = await _campaignService.GetCampaignStatsAsync(id, Guid.Parse(orgIdStr));
+                return Ok(stats);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
     }
 }

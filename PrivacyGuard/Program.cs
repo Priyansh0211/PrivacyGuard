@@ -311,6 +311,9 @@ builder.Services.AddScoped<ITrainingRepository, TrainingRepository>();
 
 builder.Services.AddScoped<ITrainingService, TrainingService>();
 
+builder.Services.AddScoped<IDataSharingRepository, DataSharingRepository>();
+builder.Services.AddScoped<IDataSharingService, DataSharingService>();
+
 // 5. Configure CORS
 var allowedOrigins = builder.Configuration
     .GetSection("CorsSettings:AllowedOrigins")

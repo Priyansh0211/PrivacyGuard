@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.Interfaces.Services;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -24,15 +25,22 @@ namespace PrivacyGuard.Controllers
         [HttpGet("admin")]
         public async Task<IActionResult> GetAdminFeed([FromQuery] int take = 20, CancellationToken cancellationToken = default)
         {
-            var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (string.IsNullOrEmpty(orgIdClaim) || !Guid.TryParse(orgIdClaim, out var organizationId))
-                return Unauthorized();
+            try
+            {
+                var orgIdClaim = User.FindFirst("OrganizationId")?.Value;
+                if (string.IsNullOrEmpty(orgIdClaim) || !Guid.TryParse(orgIdClaim, out var organizationId))
+                    return Unauthorized();
 
-            var permissions = User.FindAll("Permission")
-                .Select(c => c.Value)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var permissions = User.FindAll("Permission")
+                    .Select(c => c.Value)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            return Ok(await _alertFeedService.GetAdminFeedAsync(organizationId, permissions, take, await _scope.GetBranchScopeAsync(User), cancellationToken));
+                return Ok(await _alertFeedService.GetAdminFeedAsync(organizationId, permissions, take, await _scope.GetBranchScopeAsync(User), cancellationToken));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
     }
 }

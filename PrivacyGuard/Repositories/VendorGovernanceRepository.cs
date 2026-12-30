@@ -191,5 +191,57 @@ namespace PrivacyGuard.Repositories
         {
             await _context.SaveChangesAsync(ct);
         }
+
+        // VendorGovernanceRepository.cs में जोड़ें:
+        public async Task<bool> UserBelongsToOrgAsync(Guid organizationId, Guid userId, CancellationToken ct = default)
+        {
+            return await _context.Users.AnyAsync(u =>
+                u.OrganizationId == organizationId &&
+                u.UserId == userId &&
+                u.IsActive, ct);
+        }
+
+        public async Task<List<Guid>> FilterValidSystemIdsAsync(Guid organizationId, IEnumerable<Guid> systemIds, CancellationToken ct = default)
+        {
+            var idList = systemIds.Distinct().ToList();
+            if (idList.Count == 0) return new List<Guid>();
+
+            var validDsIds = await _context.DataSourceConfigs
+                .Where(ds => ds.OrganizationId == organizationId && idList.Contains(ds.Id))
+                .Select(ds => ds.Id)
+                .ToListAsync(ct);
+
+            var validInvIds = await _context.DataInventories
+                .Where(di => di.OrganizationId == organizationId && idList.Contains(di.DataInventoryId))
+                .Select(di => di.DataInventoryId)
+                .ToListAsync(ct);
+
+            return validDsIds.Union(validInvIds).ToList();
+        }
+        public async Task<List<VendorReview>> GetOverdueScheduledReviewsAsync(DateTime utcNow, CancellationToken ct = default)
+        {
+            return await _context.VendorReviews
+                .Include(r => r.DataProcessor)
+                .Where(r => (r.Status == "Scheduled" || r.Status == "InProgress") && r.ScheduledDateUtc < utcNow)
+                .ToListAsync(ct);
+        }
+
+        public async Task<int> RevokeVendorConnectedCredentialsAsync(
+            Guid organizationId, IEnumerable<Guid> connectedSystemIds, CancellationToken ct = default)
+        {
+            var ids = connectedSystemIds.Distinct().ToList();
+            if (ids.Count == 0) return 0;
+
+            var creds = await _context.ProviderCredentials
+                .Where(c => c.OrganizationId == organizationId && ids.Contains(c.DataSourceId) && c.IsActive)
+                .ToListAsync(ct);
+
+            foreach (var cred in creds)
+            {
+                cred.IsActive = false;
+            }
+
+            return creds.Count;
+        }
     }
 }

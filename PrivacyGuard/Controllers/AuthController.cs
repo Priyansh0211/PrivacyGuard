@@ -31,169 +31,211 @@ namespace PrivacyGuard.Controllers
         [EnableRateLimiting(RateLimitPolicies.Auth)]
         public async Task<IActionResult> Register([FromBody] RegisterTenantDto request)
         {
-            var result = await _tenantService.InitiateTenantRegistrationOtpAsync(request);
-
-            if (result.IsSuccess)
+            try
             {
-                return Ok(new
-                {
-                    otpRequired = true,
-                    message = result.Message
-                });
-            }
+                var result = await _tenantService.InitiateTenantRegistrationOtpAsync(request);
 
-            return BadRequest(new { Error = result.Message });
+                if (result.IsSuccess)
+                {
+                    return Ok(new
+                    {
+                        otpRequired = true,
+                        message = result.Message
+                    });
+                }
+
+                return BadRequest(new { Error = result.Message });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("verify-registration-otp")]
         [EnableRateLimiting(RateLimitPolicies.Auth)]
         public async Task<IActionResult> VerifyRegistrationOtp([FromBody] VerifyOtpDto request)
         {
-            var result = await _tenantService.VerifyTenantRegistrationOtpAsync(request);
-
-            if (!result.IsSuccess)
-                return Unauthorized(new { message = result.ErrorMessage });
-
-            return Ok(new
+            try
             {
-                success = true,
-                message = "Registration OTP verified and tenant created.",
-                organizationId = result.OrganizationId,
-                adminId = result.AdminId
-            });
+                var result = await _tenantService.VerifyTenantRegistrationOtpAsync(request);
+
+                if (!result.IsSuccess)
+                    return Unauthorized(new { message = result.ErrorMessage });
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Registration OTP verified and tenant created.",
+                    organizationId = result.OrganizationId,
+                    adminId = result.AdminId
+                });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("login")]
         [EnableRateLimiting(RateLimitPolicies.Auth)]
         public async Task<IActionResult> Login([FromBody] LoginDto request)
         {
-            var result = await _tenantService.LoginAsync(request, GetClientIpAddress());
-            if (!result.IsSuccess)
-                return Unauthorized(new { message = result.ErrorMessage });
-
-            SetAuthCookie(result.Token);
-
-            return Ok(new
+            try
             {
-                success = true,
-                message = "Login successful."
-            });
+                var result = await _tenantService.LoginAsync(request, GetClientIpAddress());
+                if (!result.IsSuccess)
+                    return Unauthorized(new { message = result.ErrorMessage });
+
+                SetAuthCookie(result.Token);
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Login successful."
+                });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("me")]
         [Authorize]
         public async Task<IActionResult> GetCurrentSession()
         {
-            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            var email = User.FindFirstValue(ClaimTypes.Email);
-            var role = User.FindFirstValue(ClaimTypes.Role);
-            var userType = User.FindFirstValue("UserType");
-            var orgIdStr = User.FindFirstValue("OrganizationId");
+            try
+            {
+                var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+                var email = User.FindFirstValue(ClaimTypes.Email);
+                var role = User.FindFirstValue(ClaimTypes.Role);
+                var userType = User.FindFirstValue("UserType");
+                var orgIdStr = User.FindFirstValue("OrganizationId");
 
 
             
-            DateTime? issuedAt = null;
-            var iatClaim = User.FindFirstValue(JwtRegisteredClaimNames.Iat) ?? User.FindFirstValue("iat");
-            if (long.TryParse(iatClaim, out var iatSeconds))
-            {
-                issuedAt = DateTimeOffset.FromUnixTimeSeconds(iatSeconds).UtcDateTime;
+                DateTime? issuedAt = null;
+                var iatClaim = User.FindFirstValue(JwtRegisteredClaimNames.Iat) ?? User.FindFirstValue("iat");
+                if (long.TryParse(iatClaim, out var iatSeconds))
+                {
+                    issuedAt = DateTimeOffset.FromUnixTimeSeconds(iatSeconds).UtcDateTime;
+                }
+
+                DateTime? expiresAt = null;
+                var expClaim = User.FindFirstValue("exp");
+                if(long.TryParse(expClaim,out var expSeconds))
+                {
+                    expiresAt = DateTimeOffset.FromUnixTimeSeconds(expSeconds).UtcDateTime;
+                }
+
+                Guid? liveOrgUnitId = null;
+                string? liveOrgUnitName = null;
+
+                if (Guid.TryParse(userIdStr, out var userId) &&
+                    Guid.TryParse(orgIdStr, out var orgId) &&
+                    string.Equals(userType, "InternalUser", StringComparison.OrdinalIgnoreCase))
+                {
+                    var userUnit = await _accessScopeService.GetLiveOrgUnitAsync(orgId, userId);
+
+                    liveOrgUnitId = userUnit?.OrgUnitId;
+                    liveOrgUnitName = userUnit?.OrgUnitName;
+                }
+
+                var permissions = User.FindAll("Permission")
+                    .Select(c => c.Value)
+                    .Where(v => !string.IsNullOrWhiteSpace(v))
+                    .Distinct()
+                    .ToList();
+
+                return Ok(new
+                {
+                    isAuthenticated = true,
+                    userId = userIdStr,
+                    fullName = User.FindFirstValue(ClaimTypes.Name),
+                    email,
+                    role,
+                    userType,
+                    organizationId = orgIdStr,
+                    organizationName = User.FindFirstValue("OrgName"),
+                    orgUnitId = liveOrgUnitId,
+                    orgUnitName = liveOrgUnitName,
+                    expiresAt,
+                    permissions
+                });
             }
-
-            DateTime? expiresAt = null;
-            var expClaim = User.FindFirstValue("exp");
-            if(long.TryParse(expClaim,out var expSeconds))
+            catch (Exception ex)
             {
-                expiresAt = DateTimeOffset.FromUnixTimeSeconds(expSeconds).UtcDateTime;
+                return this.HandleException(ex);
             }
-
-            Guid? liveOrgUnitId = null;
-            string? liveOrgUnitName = null;
-
-            if (Guid.TryParse(userIdStr, out var userId) &&
-                Guid.TryParse(orgIdStr, out var orgId) &&
-                string.Equals(userType, "InternalUser", StringComparison.OrdinalIgnoreCase))
-            {
-                var userUnit = await _accessScopeService.GetLiveOrgUnitAsync(orgId, userId);
-
-                liveOrgUnitId = userUnit?.OrgUnitId;
-                liveOrgUnitName = userUnit?.OrgUnitName;
-            }
-
-            var permissions = User.FindAll("Permission")
-                .Select(c => c.Value)
-                .Where(v => !string.IsNullOrWhiteSpace(v))
-                .Distinct()
-                .ToList();
-
-            return Ok(new
-            {
-                isAuthenticated = true,
-                userId = userIdStr,
-                fullName = User.FindFirstValue(ClaimTypes.Name),
-                email,
-                role,
-                userType,
-                organizationId = orgIdStr,
-                organizationName = User.FindFirstValue("OrgName"),
-                orgUnitId = liveOrgUnitId,
-                orgUnitName = liveOrgUnitName,
-                expiresAt,
-                permissions
-            });
         }
 
         [HttpPost("logout")]
         [Authorize]
         public async Task<IActionResult> Logout()
         {
-            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId) ||
-                !Guid.TryParse(User.FindFirstValue("OrganizationId"), out var organizationId))
+            try
             {
-                return Unauthorized(new { Error = "Invalid token or user data." });
+                if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId) ||
+                    !Guid.TryParse(User.FindFirstValue("OrganizationId"), out var organizationId))
+                {
+                    return Unauthorized(new { Error = "Invalid token or user data." });
+                }
+
+                var actorEmail = User.FindFirstValue(ClaimTypes.Email) ?? userId.ToString();
+                var actorRole = User.FindFirstValue(ClaimTypes.Role) ?? "Unknown";
+
+                await _auditService.RecordAuthenticationEventAsync(
+                    userId,
+                    organizationId,
+                    actorEmail,
+                    actorRole,
+                    GetClientIpAddress(),
+                    "Logout");
+
+                var isHttps = Request.IsHttps ||
+                              string.Equals(Request.Headers["X-Forwarded-Proto"], "https", StringComparison.OrdinalIgnoreCase);
+
+                Response.Cookies.Delete(AuthCookieName, new CookieOptions
+                {
+                    HttpOnly = true,
+                    Secure = isHttps,
+                    SameSite = isHttps ? SameSiteMode.None : SameSiteMode.Lax,
+                    Path = "/"
+                });
+
+                return Ok(new
+                {
+                    IsSuccess = true,
+                    Message = "Logged out successfully."
+                });
             }
-
-            var actorEmail = User.FindFirstValue(ClaimTypes.Email) ?? userId.ToString();
-            var actorRole = User.FindFirstValue(ClaimTypes.Role) ?? "Unknown";
-
-            await _auditService.RecordAuthenticationEventAsync(
-                userId,
-                organizationId,
-                actorEmail,
-                actorRole,
-                GetClientIpAddress(),
-                "Logout");
-
-            var isHttps = Request.IsHttps ||
-                          string.Equals(Request.Headers["X-Forwarded-Proto"], "https", StringComparison.OrdinalIgnoreCase);
-
-            Response.Cookies.Delete(AuthCookieName, new CookieOptions
+            catch (Exception ex)
             {
-                HttpOnly = true,
-                Secure = isHttps,
-                SameSite = isHttps ? SameSiteMode.None : SameSiteMode.Lax,
-                Path = "/"
-            });
-
-            return Ok(new
-            {
-                IsSuccess = true,
-                Message = "Logged out successfully."
-            });
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("dropdownRole")]
         [Authorize]
         public async Task<IActionResult> GetRolesForDropdown()
         {
-            var orgIdStr = User.FindFirstValue("OrganizationId");
-            if (string.IsNullOrEmpty(orgIdStr) || !Guid.TryParse(orgIdStr, out var orgId))
+            try
             {
-                return Unauthorized(new { message = "Organization ID missing in token." });
+                var orgIdStr = User.FindFirstValue("OrganizationId");
+                if (string.IsNullOrEmpty(orgIdStr) || !Guid.TryParse(orgIdStr, out var orgId))
+                {
+                    return Unauthorized(new { message = "Organization ID missing in token." });
+                }
+
+                var roles = await _tenantService.GetRolesForDropdownAsync(orgId);
+
+                return Ok(roles);
             }
-
-            var roles = await _tenantService.GetRolesForDropdownAsync(orgId);
-
-            return Ok(roles);
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         private string? GetClientIpAddress()
@@ -229,22 +271,36 @@ namespace PrivacyGuard.Controllers
         [EnableRateLimiting(RateLimitPolicies.Auth)]
         public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordDto request)
         {
-            var result = await _tenantService.SendForgotPasswordOtpAsync(request);
-            if (!result.IsSuccess)
-                return BadRequest(new { message = result.Message });
+            try
+            {
+                var result = await _tenantService.SendForgotPasswordOtpAsync(request);
+                if (!result.IsSuccess)
+                    return BadRequest(new { message = result.Message });
 
-            return Ok(new { otpRequired = true, message = result.Message });
+                return Ok(new { otpRequired = true, message = result.Message });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("reset-password")]
         [EnableRateLimiting(RateLimitPolicies.Auth)]
         public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordDto request)
         {
-            var result = await _tenantService.ResetPasswordAsync(request, GetClientIpAddress());
-            if (!result.IsSuccess)
-                return BadRequest(new { message = result.Message });
+            try
+            {
+                var result = await _tenantService.ResetPasswordAsync(request, GetClientIpAddress());
+                if (!result.IsSuccess)
+                    return BadRequest(new { message = result.Message });
 
-            return Ok(new { success = true, message = result.Message });
+                return Ok(new { success = true, message = result.Message });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
     }
 }

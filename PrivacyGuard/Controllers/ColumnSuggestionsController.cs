@@ -5,6 +5,7 @@ using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
 using PrivacyGuard.DTOs;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -41,8 +42,15 @@ namespace PrivacyGuard.Controllers
         [HasPermission("Mapping.Manage")]
         public async Task<IActionResult> Generate(Guid dataSourceId, [FromQuery] bool sample = true, CancellationToken ct = default)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () => Ok(await _service.GenerateAsync(orgId, dataSourceId, sample, ct)));
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () => Ok(await _service.GenerateAsync(orgId, dataSourceId, sample, ct)));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet]
@@ -56,11 +64,18 @@ namespace PrivacyGuard.Controllers
             [FromQuery] string? search,
             CancellationToken ct = default)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            if (dataSourceId == Guid.Empty) return BadRequest(new { message = "dataSourceId is required." });
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                if (dataSourceId == Guid.Empty) return BadRequest(new { message = "dataSourceId is required." });
 
-            return await Run(async () => Ok(await _service.GetAsync(
-                orgId, new ColumnSuggestionQuery(dataSourceId, tableScopeId, tier, status, field, search), ct)));
+                return await Run(async () => Ok(await _service.GetAsync(
+                    orgId, new ColumnSuggestionQuery(dataSourceId, tableScopeId, tier, status, field, search), ct)));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>Accept with Kavach's suggestion, or send overrides (field, action, mask, lookup key, retain).</summary>
@@ -68,44 +83,72 @@ namespace PrivacyGuard.Controllers
         [HasPermission("Mapping.Manage")]
         public async Task<IActionResult> Accept(Guid id, [FromBody] AcceptColumnSuggestionRequest? request, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () =>
+            try
             {
-                var result = await _service.AcceptAsync(orgId, id, CurrentUserId, request ?? new AcceptColumnSuggestionRequest(), ct);
-                return result == null ? NotFound() : Ok(result);
-            });
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () =>
+                {
+                    var result = await _service.AcceptAsync(orgId, id, CurrentUserId, request ?? new AcceptColumnSuggestionRequest(), ct);
+                    return result == null ? NotFound() : Ok(result);
+                });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("{id:guid}/reject")]
         [HasPermission("Mapping.Manage")]
         public async Task<IActionResult> Reject(Guid id, [FromBody] RejectColumnSuggestionRequest? request, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () =>
+            try
             {
-                var result = await _service.RejectAsync(orgId, id, CurrentUserId, request ?? new RejectColumnSuggestionRequest(null), ct);
-                return result == null ? NotFound() : Ok(result);
-            });
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () =>
+                {
+                    var result = await _service.RejectAsync(orgId, id, CurrentUserId, request ?? new RejectColumnSuggestionRequest(null), ct);
+                    return result == null ? NotFound() : Ok(result);
+                });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("{id:guid}/reopen")]
         [HasPermission("Mapping.Manage")]
         public async Task<IActionResult> Reopen(Guid id, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () =>
+            try
             {
-                var result = await _service.ReopenAsync(orgId, id, ct);
-                return result == null ? NotFound() : Ok(result);
-            });
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () =>
+                {
+                    var result = await _service.ReopenAsync(orgId, id, ct);
+                    return result == null ? NotFound() : Ok(result);
+                });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("accept-high-confidence/{dataSourceId:guid}")]
         [HasPermission("Mapping.Manage")]
         public async Task<IActionResult> AcceptHighConfidence(Guid dataSourceId, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () => Ok(await _service.AcceptHighConfidenceAsync(orgId, dataSourceId, CurrentUserId, ct)));
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () => Ok(await _service.AcceptHighConfidenceAsync(orgId, dataSourceId, CurrentUserId, ct)));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>Set a table's lookup key by hand (checked against the live table).</summary>
@@ -113,12 +156,19 @@ namespace PrivacyGuard.Controllers
         [HasPermission("Mapping.Manage")]
         public async Task<IActionResult> SetLookupKey(Guid tableScopeId, [FromBody] SetLookupKeyRequest request, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () =>
+            try
             {
-                var result = await _service.SetLookupKeyAsync(orgId, tableScopeId, request, ct);
-                return result == null ? NotFound() : Ok(result);
-            });
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () =>
+                {
+                    var result = await _service.SetLookupKeyAsync(orgId, tableScopeId, request, ct);
+                    return result == null ? NotFound() : Ok(result);
+                });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>CSV for Excel: fill the Decision column (ACCEPT / REJECT) and the optional overrides, then import.</summary>
@@ -126,12 +176,19 @@ namespace PrivacyGuard.Controllers
         [HasPermission("DataSource.View")]
         public async Task<IActionResult> Export(Guid dataSourceId, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            return await Run(async () =>
+            try
             {
-                var bytes = await _service.ExportCsvAsync(orgId, dataSourceId, ct);
-                return File(bytes, "text/csv; charset=utf-8", $"kavach-mapping-suggestions-{DateTime.UtcNow:yyyyMMdd}.csv");
-            });
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                return await Run(async () =>
+                {
+                    var bytes = await _service.ExportCsvAsync(orgId, dataSourceId, ct);
+                    return File(bytes, "text/csv; charset=utf-8", $"kavach-mapping-suggestions-{DateTime.UtcNow:yyyyMMdd}.csv");
+                });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("import/{dataSourceId:guid}")]
@@ -139,17 +196,24 @@ namespace PrivacyGuard.Controllers
         [RequestSizeLimit(3 * 1024 * 1024)]
         public async Task<IActionResult> Import(Guid dataSourceId, IFormFile file, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
-            if (file == null || file.Length == 0)
-                return BadRequest(new { message = "Upload the CSV file in the 'file' field." });
-            if (!file.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
-                return BadRequest(new { message = "Only .csv files are accepted. In Excel use Save As > CSV UTF-8." });
-
-            return await Run(async () =>
+            try
             {
-                await using var stream = file.OpenReadStream();
-                return Ok(await _service.ImportCsvAsync(orgId, dataSourceId, CurrentUserId, stream, ct));
-            });
+                if (!TryGetOrganizationId(out var orgId)) return MissingOrg();
+                if (file == null || file.Length == 0)
+                    return BadRequest(new { message = "Upload the CSV file in the 'file' field." });
+                if (!file.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+                    return BadRequest(new { message = "Only .csv files are accepted. In Excel use Save As > CSV UTF-8." });
+
+                return await Run(async () =>
+                {
+                    await using var stream = file.OpenReadStream();
+                    return Ok(await _service.ImportCsvAsync(orgId, dataSourceId, CurrentUserId, stream, ct));
+                });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         /// <summary>Maps service exceptions to HTTP codes. Messages are written by Kavach, never raw driver text.</summary>

@@ -5,6 +5,7 @@ using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.Models;
 using System.Security.Claims;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -37,8 +38,15 @@ namespace PrivacyGuard.Controllers
         public async Task<IActionResult> List([FromQuery] bool open = true, [FromQuery] int? page = null, [FromQuery] int? pageSize = null,
             CancellationToken ct = default)
         {
-            if (!TryGetOrg(out var orgId)) return Unauthorized();
-            return Ok(await _tasks.ListAsync(orgId, open, page, pageSize, await _scope.GetBranchScopeAsync(User), ct));
+            try
+            {
+                if (!TryGetOrg(out var orgId)) return Unauthorized();
+                return Ok(await _tasks.ListAsync(orgId, open, page, pageSize, await _scope.GetBranchScopeAsync(User), ct));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         // GET /api/ErasureTasks/{stepId}: what to do, table by table, with the person's keys in that system.
@@ -46,10 +54,17 @@ namespace PrivacyGuard.Controllers
         [HasPermission("ComplianceJob.View")]
         public async Task<IActionResult> Get(Guid stepId, CancellationToken ct)
         {
-            if (!TryGetOrg(out var orgId)) return Unauthorized();
-            if (!await MaySeeTaskAsync(orgId, stepId, ct)) return NotFound(new { message = "Erasure task not found." });
-            var task = await _tasks.GetAsync(orgId, stepId, ct);
-            return task == null ? NotFound(new { message = "Erasure task not found." }) : Ok(task);
+            try
+            {
+                if (!TryGetOrg(out var orgId)) return Unauthorized();
+                if (!await MaySeeTaskAsync(orgId, stepId, ct)) return NotFound(new { message = "Erasure task not found." });
+                var task = await _tasks.GetAsync(orgId, stepId, ct);
+                return task == null ? NotFound(new { message = "Erasure task not found." }) : Ok(task);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         // POST /api/ErasureTasks/{stepId}/check: read the source again (read-only) and say what is still there.
@@ -57,10 +72,17 @@ namespace PrivacyGuard.Controllers
         [HasPermission("ComplianceJob.View")]
         public async Task<IActionResult> Check(Guid stepId, CancellationToken ct)
         {
-            if (!TryGetOrg(out var orgId)) return Unauthorized();
-            if (!await MaySeeTaskAsync(orgId, stepId, ct)) return NotFound(new { message = "Erasure task not found." });
-            var result = await _tasks.CheckAsync(orgId, stepId, ct);
-            return result == null ? NotFound(new { message = "Erasure task not found." }) : Ok(result);
+            try
+            {
+                if (!TryGetOrg(out var orgId)) return Unauthorized();
+                if (!await MaySeeTaskAsync(orgId, stepId, ct)) return NotFound(new { message = "Erasure task not found." });
+                var result = await _tasks.CheckAsync(orgId, stepId, ct);
+                return result == null ? NotFound(new { message = "Erasure task not found." }) : Ok(result);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         // POST /api/ErasureTasks/{stepId}/done  body: { "note": "...", "confirmWithoutCheck": false }
@@ -70,18 +92,25 @@ namespace PrivacyGuard.Controllers
         [HasPermission("ComplianceJob.Run")]
         public async Task<IActionResult> Done(Guid stepId, [FromBody] ErasureTaskDoneRequest? body, CancellationToken ct)
         {
-            if (!TryGetOrg(out var orgId)) return Unauthorized();
-            Guid? userId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var u) ? u : null;
-            if (!await MaySeeTaskAsync(orgId, stepId, ct)) return NotFound(new { message = "Erasure task not found." });
-
             try
             {
-                var result = await _tasks.MarkDoneAsync(orgId, stepId, userId, body ?? new ErasureTaskDoneRequest(null), ct);
-                return result == null ? NotFound(new { message = "Erasure task not found." }) : Ok(result);
+                if (!TryGetOrg(out var orgId)) return Unauthorized();
+                Guid? userId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var u) ? u : null;
+                if (!await MaySeeTaskAsync(orgId, stepId, ct)) return NotFound(new { message = "Erasure task not found." });
+
+                try
+                {
+                    var result = await _tasks.MarkDoneAsync(orgId, stepId, userId, body ?? new ErasureTaskDoneRequest(null), ct);
+                    return result == null ? NotFound(new { message = "Erasure task not found." }) : Ok(result);
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+                {
+                    return BadRequest(new { message = ex.Message });
+                }
             }
-            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            catch (Exception ex)
             {
-                return BadRequest(new { message = ex.Message });
+                return this.HandleException(ex);
             }
         }
 

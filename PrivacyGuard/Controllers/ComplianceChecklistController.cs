@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -21,12 +22,19 @@ namespace PrivacyGuard.Controllers
         [HttpGet]
         public async Task<IActionResult> GetChecklist()
         {
-            var organizationIdClaim = User.FindFirst("OrganizationId")?.Value;
-            if (!Guid.TryParse(organizationIdClaim, out var organizationId))
-                return Unauthorized(new { message = "Organization context missing." });
+            try
+            {
+                var organizationIdClaim = User.FindFirst("OrganizationId")?.Value;
+                if (!Guid.TryParse(organizationIdClaim, out var organizationId))
+                    return Unauthorized(new { message = "Organization context missing." });
 
-            var checklist = await _complianceChecklistService.GetChecklistAsync(organizationId);
-            return Ok(checklist);
+                var checklist = await _complianceChecklistService.GetChecklistAsync(organizationId);
+                return Ok(checklist);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
     }
 }

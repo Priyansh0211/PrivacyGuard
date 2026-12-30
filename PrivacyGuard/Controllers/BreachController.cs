@@ -4,6 +4,7 @@ using PrivacyGuard.DTOs;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
 using System.Security.Claims;
+using PrivacyGuard.Helpers;
 
 
 namespace PrivacyGuard.Controllers
@@ -25,19 +26,26 @@ namespace PrivacyGuard.Controllers
         [HttpPost("report")]
         public async Task<IActionResult> ReportIncident([FromBody] ReportBreachDto dto)
         {
-            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            var orgIdStr = User.FindFirstValue("OrganizationId");
+            try
+            {
+                var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+                var orgIdStr = User.FindFirstValue("OrganizationId");
 
-            if (string.IsNullOrEmpty(userIdStr) || string.IsNullOrEmpty(orgIdStr))
-                return Unauthorized(new { message = "Invalid token claims." });
+                if (string.IsNullOrEmpty(userIdStr) || string.IsNullOrEmpty(orgIdStr))
+                    return Unauthorized(new { message = "Invalid token claims." });
 
-            var userId = Guid.Parse(userIdStr);
-            dto.OrganizationId = Guid.Parse(orgIdStr);
+                var userId = Guid.Parse(userIdStr);
+                dto.OrganizationId = Guid.Parse(orgIdStr);
 
-            var result = await _breachService.ReportIncidentAsync(userId, dto);
-            if (!result.IsSuccess) return BadRequest(new { message = result.ErrorMessage });
+                var result = await _breachService.ReportIncidentAsync(userId, dto);
+                if (!result.IsSuccess) return BadRequest(new { message = result.ErrorMessage });
 
-            return Ok(new { message = "Security incident reported successfully." });
+                return Ok(new { message = "Security incident reported successfully." });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         // GET /api/Breach/my-reports: the incidents the signed-in user reported, with their current status.
@@ -45,12 +53,19 @@ namespace PrivacyGuard.Controllers
         [HttpGet("my-reports")]
         public async Task<IActionResult> GetMyReports()
         {
-            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            var orgIdStr = User.FindFirstValue("OrganizationId");
-            if (!Guid.TryParse(userIdStr, out var userId) || !Guid.TryParse(orgIdStr, out var orgId))
-                return Unauthorized(new { message = "Invalid token claims." });
+            try
+            {
+                var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+                var orgIdStr = User.FindFirstValue("OrganizationId");
+                if (!Guid.TryParse(userIdStr, out var userId) || !Guid.TryParse(orgIdStr, out var orgId))
+                    return Unauthorized(new { message = "Invalid token claims." });
 
-            return Ok(await _breachService.GetMyReportsAsync(orgId, userId));
+                return Ok(await _breachService.GetMyReportsAsync(orgId, userId));
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         // 2. Admin Dashboard API
@@ -58,11 +73,18 @@ namespace PrivacyGuard.Controllers
         [HasPermission("Breaches.View")] // Dynamic RBAC Applied
         public async Task<IActionResult> GetAllIncidents()
         {
-            var orgIdStr = User.FindFirstValue("OrganizationId");
-            if (string.IsNullOrEmpty(orgIdStr)) return Unauthorized();
+            try
+            {
+                var orgIdStr = User.FindFirstValue("OrganizationId");
+                if (string.IsNullOrEmpty(orgIdStr)) return Unauthorized();
 
-            var incidents = await _breachService.GetAllIncidentsAsync(Guid.Parse(orgIdStr));
-            return Ok(incidents);
+                var incidents = await _breachService.GetAllIncidentsAsync(Guid.Parse(orgIdStr));
+                return Ok(incidents);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         // 3. Admin Assign API (Smart Trigger)
@@ -70,13 +92,20 @@ namespace PrivacyGuard.Controllers
         [HasPermission("Breaches.Manage")] // Dynamic RBAC Applied
         public async Task<IActionResult> AssignIncident(Guid id)
         {
-            var adminIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            var orgIdStr = User.FindFirstValue("OrganizationId");
+            try
+            {
+                var adminIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+                var orgIdStr = User.FindFirstValue("OrganizationId");
 
-            var result = await _breachService.AssignIncidentAsync(id, Guid.Parse(orgIdStr!), Guid.Parse(adminIdStr!));
-            if (!result.IsSuccess) return NotFound(new { message = result.ErrorMessage });
+                var result = await _breachService.AssignIncidentAsync(id, Guid.Parse(orgIdStr!), Guid.Parse(adminIdStr!));
+                if (!result.IsSuccess) return NotFound(new { message = result.ErrorMessage });
 
-            return Ok(new { message = "Incident assigned to you and status updated to Investigating." });
+                return Ok(new { message = "Incident assigned to you and status updated to Investigating." });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         // 4. Admin Update/Close API
@@ -84,13 +113,20 @@ namespace PrivacyGuard.Controllers
         [HasPermission("Breaches.Manage")] // Dynamic RBAC Applied
         public async Task<IActionResult> UpdateIncident(Guid id, [FromBody] UpdateBreachStatusDto dto)
         {
-            var adminIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            var orgIdStr = User.FindFirstValue("OrganizationId");
+            try
+            {
+                var adminIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+                var orgIdStr = User.FindFirstValue("OrganizationId");
 
-            var result = await _breachService.UpdateIncidentStatusAsync(id, Guid.Parse(orgIdStr!), Guid.Parse(adminIdStr!), dto);
-            if (!result.IsSuccess) return BadRequest(new { message = result.ErrorMessage });
+                var result = await _breachService.UpdateIncidentStatusAsync(id, Guid.Parse(orgIdStr!), Guid.Parse(adminIdStr!), dto);
+                if (!result.IsSuccess) return BadRequest(new { message = result.ErrorMessage });
 
-            return Ok(new { message = $"Incident status updated to {dto.Status}." });
+                return Ok(new { message = $"Incident status updated to {dto.Status}." });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
     }
 }
