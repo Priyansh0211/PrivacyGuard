@@ -1229,6 +1229,130 @@ namespace PrivacyGuard.Migrations
                     b.ToTable("DataProcessors");
                 });
 
+            modelBuilder.Entity("PrivacyGuard.Models.DataSharingRequest", b =>
+                {
+                    b.Property<Guid>("DataSharingRequestId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ConsentPurposeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CurrentApprovalStage")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("DataCategoriesJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid?>("DataPrincipalId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("MinimizedFieldsJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("PolicyDecision")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<Guid?>("PolicyEvaluationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("PolicyReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("PolicyReasonCode")
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("ProposedUse")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("PurposeDescription")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("RecipientContactEmail")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid?>("RecipientDataProcessorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("RecipientName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("ReferenceNumber")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("RelevantSystemsJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("RequestedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("RequestedFieldsJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SharingType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("SourceDepartment")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("ValidUntilUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("DataSharingRequestId");
+
+                    b.HasIndex("RecipientDataProcessorId");
+
+                    b.HasIndex("RequestedByUserId");
+
+                    b.HasIndex("OrganizationId", "ReferenceNumber")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId", "Status", "CreatedAtUtc");
+
+                    b.ToTable("DataSharingRequests");
+                });
+
             modelBuilder.Entity("PrivacyGuard.Models.DataSourceConfig", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1346,6 +1470,136 @@ namespace PrivacyGuard.Migrations
                     b.HasIndex("OrganizationId", "SourceName");
 
                     b.ToTable("DataSourceConfigs");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.DisclosureEvidence", b =>
+                {
+                    b.Property<Guid>("DisclosureEvidenceId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ApprovalChainSnapshotJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("DataSharingRequestId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("DisclosedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("DisclosureRecordId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("EvidenceSha256Hash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("FieldsSharedSnapshotJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("FinalDecision")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<bool>("IsAcknowledgedByRecipient")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("PolicyEvaluationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("RecipientAckNotes")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("RecipientAckReference")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime?>("RecipientAcknowledgedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("DisclosureEvidenceId");
+
+                    b.HasIndex("DisclosureRecordId")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId", "DataSharingRequestId");
+
+                    b.ToTable("DisclosureEvidences");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.DisclosureRecord", b =>
+                {
+                    b.Property<Guid>("DisclosureRecordId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("DataSharingRequestId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("DisclosedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("DisclosedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("DisclosureReference")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<int>("EstimatedRecordCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("FieldsDisclosedJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("RecipientDataProcessorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("RecipientName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("SharingType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("SourceDepartment")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("TransmissionChannel")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("DisclosureRecordId");
+
+                    b.HasIndex("DataSharingRequestId");
+
+                    b.HasIndex("OrganizationId", "DisclosureReference")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId", "SharingType", "DisclosedAtUtc");
+
+                    b.ToTable("DisclosureRecords");
                 });
 
             modelBuilder.Entity("PrivacyGuard.Models.DpiaRecord", b =>
@@ -2627,6 +2881,59 @@ namespace PrivacyGuard.Migrations
                     b.ToTable("SchemaFieldMappings");
                 });
 
+            modelBuilder.Entity("PrivacyGuard.Models.SharingApproval", b =>
+                {
+                    b.Property<Guid>("SharingApprovalId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("ActedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ActedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ApprovalStage")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<Guid?>("AssignedApproverUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("DataSharingRequestId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Decision")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<Guid?>("EscalatedToUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Remarks")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<int>("StageOrder")
+                        .HasColumnType("int");
+
+                    b.HasKey("SharingApprovalId");
+
+                    b.HasIndex("DataSharingRequestId");
+
+                    b.HasIndex("OrganizationId", "DataSharingRequestId", "StageOrder");
+
+                    b.ToTable("SharingApprovals");
+                });
+
             modelBuilder.Entity("PrivacyGuard.Models.SubProcessor", b =>
                 {
                     b.Property<Guid>("SubProcessorId")
@@ -3758,6 +4065,46 @@ namespace PrivacyGuard.Migrations
                     b.Navigation("BusinessOwner");
                 });
 
+            modelBuilder.Entity("PrivacyGuard.Models.DataSharingRequest", b =>
+                {
+                    b.HasOne("PrivacyGuard.Models.DataProcessor", "RecipientDataProcessor")
+                        .WithMany()
+                        .HasForeignKey("RecipientDataProcessorId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("PrivacyGuard.Models.User", "RequestedByUser")
+                        .WithMany()
+                        .HasForeignKey("RequestedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("RecipientDataProcessor");
+
+                    b.Navigation("RequestedByUser");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.DisclosureEvidence", b =>
+                {
+                    b.HasOne("PrivacyGuard.Models.DisclosureRecord", "DisclosureRecord")
+                        .WithOne("Evidence")
+                        .HasForeignKey("PrivacyGuard.Models.DisclosureEvidence", "DisclosureRecordId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("DisclosureRecord");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.DisclosureRecord", b =>
+                {
+                    b.HasOne("PrivacyGuard.Models.DataSharingRequest", "DataSharingRequest")
+                        .WithMany("Disclosures")
+                        .HasForeignKey("DataSharingRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("DataSharingRequest");
+                });
+
             modelBuilder.Entity("PrivacyGuard.Models.GeneratedReport", b =>
                 {
                     b.HasOne("PrivacyGuard.Models.ReportJob", "ReportJob")
@@ -3933,6 +4280,17 @@ namespace PrivacyGuard.Migrations
                         .IsRequired();
 
                     b.Navigation("DataSource");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.SharingApproval", b =>
+                {
+                    b.HasOne("PrivacyGuard.Models.DataSharingRequest", "DataSharingRequest")
+                        .WithMany("Approvals")
+                        .HasForeignKey("DataSharingRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("DataSharingRequest");
                 });
 
             modelBuilder.Entity("PrivacyGuard.Models.SubProcessor", b =>
@@ -4273,11 +4631,23 @@ namespace PrivacyGuard.Migrations
                     b.Navigation("SubProcessors");
                 });
 
+            modelBuilder.Entity("PrivacyGuard.Models.DataSharingRequest", b =>
+                {
+                    b.Navigation("Approvals");
+
+                    b.Navigation("Disclosures");
+                });
+
             modelBuilder.Entity("PrivacyGuard.Models.DataSourceConfig", b =>
                 {
                     b.Navigation("FieldMappings");
 
                     b.Navigation("IdentityMaps");
+                });
+
+            modelBuilder.Entity("PrivacyGuard.Models.DisclosureRecord", b =>
+                {
+                    b.Navigation("Evidence");
                 });
 
             modelBuilder.Entity("PrivacyGuard.Models.Grievance", b =>

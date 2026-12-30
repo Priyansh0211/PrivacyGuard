@@ -91,6 +91,8 @@ namespace PrivacyGuard.Data
             EnsureConnectorPermissions(context);
             EnsureVendorPermissions(context);
             EnsureTrainingPermissions(context);
+            EnsureDataSharingPermissions(context);
+
 
             // Agar organization pehle se hai, toh aage ka data seed mat karo
             if (context.Organizations.Any()) return;
@@ -633,6 +635,60 @@ namespace PrivacyGuard.Data
                     .Where(rp =>
                         rp.RoleId == roleId &&
                         permIds.Contains(rp.PermissionId))
+                    .Select(rp => rp.PermissionId)
+                    .ToHashSet();
+
+                foreach (var pid in permIds.Where(id => !have.Contains(id)))
+                {
+                    context.RolePermissions.Add(new RolePermission
+                    {
+                        Id = Guid.NewGuid(),
+                        RoleId = roleId,
+                        PermissionId = pid
+                    });
+                }
+            }
+
+            context.SaveChanges();
+        }
+
+        public static void EnsureDataSharingPermissions(ApplicationDbContext context)
+        {
+            var wanted = new List<Permission>
+    {
+        new() { ModuleName = "Data Sharing & Disclosure", ActionName = "View Sharing Requests & Register", SystemName = "DataSharing.View" },
+        new() { ModuleName = "Data Sharing & Disclosure", ActionName = "Create & Minimize Sharing Requests", SystemName = "DataSharing.Manage" },
+        new() { ModuleName = "Data Sharing & Disclosure", ActionName = "Approve / Reject Sharing Requests", SystemName = "DataSharing.Approve" },
+        new() { ModuleName = "Data Sharing & Disclosure", ActionName = "Execute Disclosure & Record Evidence", SystemName = "DataSharing.Disclose" }
+    };
+
+            var wantedNames = wanted.Select(w => w.SystemName).ToList();
+            var existing = context.Permissions
+                .Where(p => wantedNames.Contains(p.SystemName))
+                .Select(p => p.SystemName)
+                .ToHashSet();
+
+            var toAdd = wanted.Where(w => !existing.Contains(w.SystemName)).ToList();
+            if (toAdd.Count > 0)
+            {
+                context.Permissions.AddRange(toAdd);
+                context.SaveChanges();
+            }
+
+            var permIds = context.Permissions
+                .Where(p => wantedNames.Contains(p.SystemName))
+                .Select(p => p.Id)
+                .ToList();
+
+            var adminRoleIds = context.Roles
+                .Where(r => r.Name == "SuperAdmin" || r.Name == "SystemAdmin")
+                .Select(r => r.Id)
+                .ToList();
+
+            foreach (var roleId in adminRoleIds)
+            {
+                var have = context.RolePermissions
+                    .Where(rp => rp.RoleId == roleId && permIds.Contains(rp.PermissionId))
                     .Select(rp => rp.PermissionId)
                     .ToHashSet();
 
