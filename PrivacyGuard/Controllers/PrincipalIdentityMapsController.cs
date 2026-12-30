@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
 using PrivacyGuard.DTOs;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -49,17 +50,28 @@ namespace PrivacyGuard.Controllers
             {
                 return Conflict(new { message = ex.Message });
             }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("by-principal/{dataPrincipalId:guid}")]
         [HasPermission("IdentityMap.Manage")]
         public async Task<IActionResult> GetByPrincipal(Guid dataPrincipalId, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId))
-                return BadRequest(new { message = "OrganizationId claim missing in token." });
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId))
+                    return BadRequest(new { message = "OrganizationId claim missing in token." });
 
-            var items = await _identityMapService.GetByPrincipalAsync(dataPrincipalId, orgId, ct);
-            return Ok(items);
+                var items = await _identityMapService.GetByPrincipalAsync(dataPrincipalId, orgId, ct);
+                return Ok(items);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("resolve/{dataSourceId:guid}")]
@@ -69,22 +81,36 @@ namespace PrivacyGuard.Controllers
             [FromQuery] string externalKey,
             CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId))
-                return BadRequest(new { message = "OrganizationId claim missing in token." });
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId))
+                    return BadRequest(new { message = "OrganizationId claim missing in token." });
 
-            var resolved = await _identityMapService.ResolveByExternalKeyAsync(dataSourceId, orgId, externalKey, ct);
-            return resolved == null ? NotFound() : Ok(resolved);
+                var resolved = await _identityMapService.ResolveByExternalKeyAsync(dataSourceId, orgId, externalKey, ct);
+                return resolved == null ? NotFound() : Ok(resolved);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpDelete("{id:guid}")]
         [HasPermission("IdentityMap.Manage")]
         public async Task<IActionResult> Unlink(Guid id, CancellationToken ct)
         {
-            if (!TryGetOrganizationId(out var orgId))
-                return BadRequest(new { message = "OrganizationId claim missing in token." });
+            try
+            {
+                if (!TryGetOrganizationId(out var orgId))
+                    return BadRequest(new { message = "OrganizationId claim missing in token." });
 
-            var removed = await _identityMapService.UnlinkAsync(id, orgId, ct);
-            return removed ? NoContent() : NotFound();
+                var removed = await _identityMapService.UnlinkAsync(id, orgId, ct);
+                return removed ? NoContent() : NotFound();
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
     }
 }

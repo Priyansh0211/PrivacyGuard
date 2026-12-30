@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.Interfaces.Services;
 using System.Security.Claims;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -47,25 +48,32 @@ namespace PrivacyGuard.Controllers
             }
             catch (Exception ex)
             {
-                return BadRequest(new { error = ex.Message });
+                return this.HandleException(ex);
             }
         }
 
         [HttpGet("user-summary")]
         public async Task<IActionResult> GetUserSummary()
         {
-            // Token se User aur Organization ki details nikalna
-            var orgIdStr = User.FindFirstValue("OrganizationId");
-            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            var userRole = User.FindFirstValue(ClaimTypes.Role) ?? "NormalUser";
+            try
+            {
+                // Token se User aur Organization ki details nikalna
+                var orgIdStr = User.FindFirstValue("OrganizationId");
+                var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+                var userRole = User.FindFirstValue(ClaimTypes.Role) ?? "NormalUser";
 
-            if (string.IsNullOrEmpty(orgIdStr) || string.IsNullOrEmpty(userIdStr))
-                return Unauthorized(new { message = "Invalid authentication token." });
+                if (string.IsNullOrEmpty(orgIdStr) || string.IsNullOrEmpty(userIdStr))
+                    return Unauthorized(new { message = "Invalid authentication token." });
 
-            // Service call karna
-            var summary = await _userDashboardService.GetUserSummaryAsync(Guid.Parse(orgIdStr), Guid.Parse(userIdStr), userRole);
+                // Service call karna
+                var summary = await _userDashboardService.GetUserSummaryAsync(Guid.Parse(orgIdStr), Guid.Parse(userIdStr), userRole);
 
-            return Ok(summary);
+                return Ok(summary);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
     }
 }

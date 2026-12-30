@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -40,18 +41,32 @@ namespace PrivacyGuard.Controllers
             [FromQuery] int pageSize = 20,
             CancellationToken ct = default)
         {
-            if (!TryGetContext(out var orgId, out _)) return Unauthorized();
-            var (items, totalCount) = await _vendorService.GetVendorsAsync(orgId, search, lifecycleStatus, riskLevel, page, pageSize, ct);
-            return Ok(new { totalCount, page, pageSize, items });
+            try
+            {
+                if (!TryGetContext(out var orgId, out _)) return Unauthorized();
+                var (items, totalCount) = await _vendorService.GetVendorsAsync(orgId, search, lifecycleStatus, riskLevel, page, pageSize, ct);
+                return Ok(new { totalCount, page, pageSize, items });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("{vendorId:guid}")]
         [HasPermission("Vendor.View")]
         public async Task<IActionResult> GetVendorById(Guid vendorId, CancellationToken ct)
         {
-            if (!TryGetContext(out var orgId, out _)) return Unauthorized();
-            var vendor = await _vendorService.GetVendorByIdAsync(orgId, vendorId, ct);
-            return vendor == null ? NotFound(new { message = "Vendor not found." }) : Ok(vendor);
+            try
+            {
+                if (!TryGetContext(out var orgId, out _)) return Unauthorized();
+                var vendor = await _vendorService.GetVendorByIdAsync(orgId, vendorId, ct);
+                return vendor == null ? NotFound(new { message = "Vendor not found." }) : Ok(vendor);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost]
@@ -65,24 +80,42 @@ namespace PrivacyGuard.Controllers
                 return CreatedAtAction(nameof(GetVendorById), new { vendorId = created.DataProcessorId }, created);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { message = ex.Message }); }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPut("{vendorId:guid}")]
         [HasPermission("Vendor.Manage")]
         public async Task<IActionResult> UpdateVendorRegistry(Guid vendorId, [FromBody] UpdateVendorRegistryDto dto, CancellationToken ct)
         {
-            if (!TryGetContext(out var orgId, out _)) return Unauthorized();
-            var updated = await _vendorService.UpdateVendorRegistryAsync(orgId, vendorId, dto, ct);
-            return updated == null ? NotFound(new { message = "Vendor not found." }) : Ok(updated);
+            try
+            {
+                if (!TryGetContext(out var orgId, out _)) return Unauthorized();
+                var updated = await _vendorService.UpdateVendorRegistryAsync(orgId, vendorId, dto, ct);
+                return updated == null ? NotFound(new { message = "Vendor not found." }) : Ok(updated);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("{vendorId:guid}/lifecycle")]
         [HasPermission("Vendor.Approve")]
         public async Task<IActionResult> TransitionLifecycle(Guid vendorId, [FromBody] TransitionVendorLifecycleDto dto, CancellationToken ct)
         {
-            if (!TryGetContext(out var orgId, out var userId)) return Unauthorized();
-            var (success, message, vendor) = await _vendorService.TransitionLifecycleAsync(orgId, vendorId, userId, dto, ct);
-            return success ? Ok(new { message, vendor }) : BadRequest(new { message });
+            try
+            {
+                if (!TryGetContext(out var orgId, out var userId)) return Unauthorized();
+                var (success, message, vendor) = await _vendorService.TransitionLifecycleAsync(orgId, vendorId, userId, dto, ct);
+                return success ? Ok(new { message, vendor }) : BadRequest(new { message });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("{vendorId:guid}/risk-assessments")]
@@ -96,6 +129,10 @@ namespace PrivacyGuard.Controllers
                 return Ok(assessment);
             }
             catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("{vendorId:guid}/risk-assessments/{assessmentId:guid}/review")]
@@ -103,9 +140,16 @@ namespace PrivacyGuard.Controllers
         public async Task<IActionResult> ReviewRiskAssessment(
             Guid vendorId, Guid assessmentId, [FromBody] ReviewRiskAssessmentDto dto, CancellationToken ct)
         {
-            if (!TryGetContext(out var orgId, out var userId)) return Unauthorized();
-            var (success, message, assessment) = await _vendorService.ReviewRiskAssessmentAsync(orgId, vendorId, assessmentId, userId, dto, ct);
-            return success ? Ok(new { message, assessment }) : BadRequest(new { message });
+            try
+            {
+                if (!TryGetContext(out var orgId, out var userId)) return Unauthorized();
+                var (success, message, assessment) = await _vendorService.ReviewRiskAssessmentAsync(orgId, vendorId, assessmentId, userId, dto, ct);
+                return success ? Ok(new { message, assessment }) : BadRequest(new { message });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("{vendorId:guid}/sub-processors")]
@@ -119,6 +163,10 @@ namespace PrivacyGuard.Controllers
                 return Ok(sub);
             }
             catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("{vendorId:guid}/sub-processors/{subProcessorId:guid}/review")]
@@ -126,9 +174,16 @@ namespace PrivacyGuard.Controllers
         public async Task<IActionResult> ReviewSubProcessor(
             Guid vendorId, Guid subProcessorId, [FromBody] ReviewSubProcessorDto dto, CancellationToken ct)
         {
-            if (!TryGetContext(out var orgId, out var userId)) return Unauthorized();
-            var (success, message, sub) = await _vendorService.ReviewSubProcessorAsync(orgId, vendorId, subProcessorId, userId, dto, ct);
-            return success ? Ok(new { message, subProcessor = sub }) : BadRequest(new { message });
+            try
+            {
+                if (!TryGetContext(out var orgId, out var userId)) return Unauthorized();
+                var (success, message, sub) = await _vendorService.ReviewSubProcessorAsync(orgId, vendorId, subProcessorId, userId, dto, ct);
+                return success ? Ok(new { message, subProcessor = sub }) : BadRequest(new { message });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("{vendorId:guid}/contracts")]
@@ -143,6 +198,10 @@ namespace PrivacyGuard.Controllers
             }
             catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
             catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("{vendorId:guid}/reviews")]
@@ -156,6 +215,10 @@ namespace PrivacyGuard.Controllers
                 return Ok(review);
             }
             catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("{vendorId:guid}/reviews/{reviewId:guid}/complete")]
@@ -163,18 +226,32 @@ namespace PrivacyGuard.Controllers
         public async Task<IActionResult> CompleteReview(
             Guid vendorId, Guid reviewId, [FromBody] CompleteVendorReviewDto dto, CancellationToken ct)
         {
-            if (!TryGetContext(out var orgId, out var userId)) return Unauthorized();
-            var (success, message, review) = await _vendorService.CompleteReviewAsync(orgId, vendorId, reviewId, userId, dto, ct);
-            return success ? Ok(new { message, review }) : BadRequest(new { message });
+            try
+            {
+                if (!TryGetContext(out var orgId, out var userId)) return Unauthorized();
+                var (success, message, review) = await _vendorService.CompleteReviewAsync(orgId, vendorId, reviewId, userId, dto, ct);
+                return success ? Ok(new { message, review }) : BadRequest(new { message });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("{vendorId:guid}/offboarding")]
         [HasPermission("Vendor.Offboard")]
         public async Task<IActionResult> InitiateOffboarding(Guid vendorId, [FromBody] InitiateVendorOffboardingDto dto, CancellationToken ct)
         {
-            if (!TryGetContext(out var orgId, out var userId)) return Unauthorized();
-            var (success, message, offboarding) = await _vendorService.InitiateOffboardingAsync(orgId, vendorId, userId, dto, ct);
-            return success ? Ok(new { message, offboarding }) : BadRequest(new { message });
+            try
+            {
+                if (!TryGetContext(out var orgId, out var userId)) return Unauthorized();
+                var (success, message, offboarding) = await _vendorService.InitiateOffboardingAsync(orgId, vendorId, userId, dto, ct);
+                return success ? Ok(new { message, offboarding }) : BadRequest(new { message });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("{vendorId:guid}/offboarding/{offboardingId:guid}/complete")]
@@ -182,9 +259,16 @@ namespace PrivacyGuard.Controllers
         public async Task<IActionResult> CompleteOffboarding(
             Guid vendorId, Guid offboardingId, [FromBody] CompleteVendorOffboardingDto dto, CancellationToken ct)
         {
-            if (!TryGetContext(out var orgId, out var userId)) return Unauthorized();
-            var (success, message, offboarding) = await _vendorService.CompleteOffboardingAsync(orgId, vendorId, offboardingId, userId, dto, ct);
-            return success ? Ok(new { message, offboarding }) : BadRequest(new { message });
+            try
+            {
+                if (!TryGetContext(out var orgId, out var userId)) return Unauthorized();
+                var (success, message, offboarding) = await _vendorService.CompleteOffboardingAsync(orgId, vendorId, offboardingId, userId, dto, ct);
+                return success ? Ok(new { message, offboarding }) : BadRequest(new { message });
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("{vendorId:guid}/offboarding/{offboardingId:guid}/complete-with-file")]

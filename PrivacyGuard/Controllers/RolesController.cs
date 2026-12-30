@@ -6,6 +6,7 @@ using PrivacyGuard.Models;
 using PrivacyGuard.Services;
 using System.Security.Claims;
 using static PrivacyGuard.DTOs.RolePermissionDto;
+using PrivacyGuard.Helpers;
 
 namespace PrivacyGuard.Controllers
 {
@@ -24,74 +25,109 @@ namespace PrivacyGuard.Controllers
         [HttpGet]
         public async Task<IActionResult> GetRoles()
         {
-            var organizationIdValue = User.FindFirstValue("OrganizationId");
-            if (!Guid.TryParse(organizationIdValue, out var organizationId))
-                return Unauthorized(new { message = "Organization context missing in token." });
+            try
+            {
+                var organizationIdValue = User.FindFirstValue("OrganizationId");
+                if (!Guid.TryParse(organizationIdValue, out var organizationId))
+                    return Unauthorized(new { message = "Organization context missing in token." });
 
-            var result = await _roleService.GetRoleSummariesAsync(organizationId);
-            return Ok(result);
+                var result = await _roleService.GetRoleSummariesAsync(organizationId);
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("permissions")]
         public async Task<IActionResult> GetAllPermissions()
         {
-            var result = await _roleService.GetGroupedPermissionsAsync();
-            return Ok(result);
+            try
+            {
+                var result = await _roleService.GetGroupedPermissionsAsync();
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpPost("create")]
         [HasPermission("Roles.Manage")]
         public async Task<IActionResult> CreateRole([FromBody] CreateRoleDto request)
         {
-            if (!Guid.TryParse(User.FindFirst("OrganizationId")?.Value, out var organizationId))
+            try
             {
-                return Unauthorized(new { message = "Organization context missing in token." });
-            }
+                if (!Guid.TryParse(User.FindFirst("OrganizationId")?.Value, out var organizationId))
+                {
+                    return Unauthorized(new { message = "Organization context missing in token." });
+                }
 
-            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var callerUserId))
+                if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var callerUserId))
+                {
+                    return Unauthorized(new { message = "User context missing." });
+                }
+
+                var callerRole = User.FindFirstValue(ClaimTypes.Role);
+
+                var result = await _roleService.CreateCustomRoleAsync(request, organizationId, callerUserId, callerRole);
+
+                if (!result.IsSuccess)
+                {
+                    return BadRequest(new { message = result.ErrorMessage });
+                }
+
+                return Ok(new { message = "Custom Role created successfully!" });
+            }
+            catch (Exception ex)
             {
-                return Unauthorized(new { message = "User context missing." });
+                return this.HandleException(ex);
             }
-
-            var callerRole = User.FindFirstValue(ClaimTypes.Role);
-
-            var result = await _roleService.CreateCustomRoleAsync(request, organizationId, callerUserId, callerRole);
-
-            if (!result.IsSuccess)
-            {
-                return BadRequest(new { message = result.ErrorMessage });
-            }
-
-            return Ok(new { message = "Custom Role created successfully!" });
         }
 
         [HttpGet("user-permissions/grouped/{userId}")]
         [HasPermission("Users.View")]
         public async Task<IActionResult> GetUserGroupedPermissions(Guid userId)
         {
-            if (!Guid.TryParse(User.FindFirstValue("OrganizationId"), out var organizationId))
-                return Unauthorized(new { message = "Organization context missing in token." });
+            try
+            {
+                if (!Guid.TryParse(User.FindFirstValue("OrganizationId"), out var organizationId))
+                    return Unauthorized(new { message = "Organization context missing in token." });
 
-            var result = await _roleService.GetUserGroupedPermissionsForOrgAsync(userId, organizationId);
-            if (result == null)
-                return NotFound(new { message = "User not found." });
+                var result = await _roleService.GetUserGroupedPermissionsForOrgAsync(userId, organizationId);
+                if (result == null)
+                    return NotFound(new { message = "User not found." });
 
-            return Ok(result);
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("my-permissions/grouped")]
         [Authorize]
         public async Task<IActionResult> GetMyGroupedPermissions()
         {
-            var userIdString = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            if (string.IsNullOrEmpty(userIdString))
+            try
             {
-                return Unauthorized(new { message = "User context missing." });
-            }
+                var userIdString = User.FindFirstValue(ClaimTypes.NameIdentifier);
+                if (string.IsNullOrEmpty(userIdString))
+                {
+                    return Unauthorized(new { message = "User context missing." });
+                }
 
-            var userId = Guid.Parse(userIdString);
-            var result = await _roleService.GetUserGroupedPermissionsAsync(userId);
-            return Ok(result);
+                var userId = Guid.Parse(userIdString);
+                var result = await _roleService.GetUserGroupedPermissionsAsync(userId);
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                return this.HandleException(ex);
+            }
         }
 
         [HttpGet("{id}/edit")]
@@ -115,7 +151,7 @@ namespace PrivacyGuard.Controllers
             }
             catch (Exception ex)
             {
-                return BadRequest(new { error = ex.Message });
+                return this.HandleException(ex);
             }
         }
 
@@ -154,7 +190,7 @@ namespace PrivacyGuard.Controllers
             }
             catch (Exception ex)
             {
-                return BadRequest(new { error = ex.Message });
+                return this.HandleException(ex);
             }
         }
 
