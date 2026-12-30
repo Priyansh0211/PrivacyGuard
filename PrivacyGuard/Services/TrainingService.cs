@@ -284,9 +284,528 @@ namespace PrivacyGuard.Services
             return MapToResponse(course);
         }
 
+        // ==========================================
+        // 6. ASSIGN TRAINING COURSE TO EMPLOYEES
+        // ==========================================
+
+        public async Task<TrainingAssignmentResultDto> AssignCourseAsync(
+            Guid courseId,
+            AssignTrainingCourseDto request,
+            Guid organizationId,
+            Guid assignedByUserId,
+            CancellationToken ct = default)
+        {
+            if (request == null)
+                throw new ArgumentNullException(nameof(request));
+
+            if (courseId == Guid.Empty ||
+                organizationId == Guid.Empty ||
+                assignedByUserId == Guid.Empty)
+            {
+                throw new ArgumentException(
+                    "Invalid course, organization or user ID.");
+            }
+
+            // 1. Verify assigning user
+            bool assignerExists =
+                await _repository.UserExistsInOrganizationAsync(
+                    assignedByUserId,
+                    organizationId,
+                    ct);
+
+            if (!assignerExists)
+            {
+                throw new UnauthorizedAccessException(
+                    "Assigning user is not an active user of this organization.");
+            }
+
+            // 2. Get course
+            var course = await _repository.GetCourseByIdAsync(
+                courseId,
+                organizationId,
+                ct);
+
+            if (course == null)
+            {
+                throw new KeyNotFoundException(
+                    "Training course not found.");
+            }
+
+            // 3. Only published courses can be assigned
+            if (course.Status != "Published")
+            {
+                throw new InvalidOperationException(
+                    "Only published training courses can be assigned.");
+            }
+
+            // 4. Get eligible employees
+            var eligibleEmployees =
+                await _repository.GetEligibleEmployeesAsync(
+                    course,
+                    organizationId,
+                    ct);
+
+            // 5. Calculate due date
+            DateTime dueDateUtc;
+
+            if (request.DueDateUtc.HasValue)
+            {
+                var suppliedDate = request.DueDateUtc.Value;
+
+                dueDateUtc = suppliedDate.Kind switch
+                {
+                    DateTimeKind.Utc => suppliedDate,
+                    DateTimeKind.Local => suppliedDate.ToUniversalTime(),
+                    _ => DateTime.SpecifyKind(
+                        suppliedDate, DateTimeKind.Utc)
+                };
+            }
+            else
+            {
+                dueDateUtc = DateTime.UtcNow.AddDays(
+                    course.DefaultDueDays);
+            }
+
+            if (dueDateUtc <= DateTime.UtcNow)
+            {
+                throw new ArgumentException(
+                    "Training due date must be in the future.");
+            }
+
+            // 6. Get previously assigned employees
+            var existingUserIds =
+                await _repository.GetExistingAssignedUserIdsAsync(
+                    courseId,
+                    organizationId,
+                    ct);
+
+            // 7. Remove already assigned employees
+            var newEmployees = eligibleEmployees
+                .Where(u => !existingUserIds.Contains(u.UserId))
+                .ToList();
+
+            // 8. Create assignments and progress records
+            DateTime assignedAtUtc = DateTime.UtcNow;
+
+            var assignments = new List<TrainingAssignment>();
+
+            var responseItems =
+                new List<TrainingAssignmentItemDto>();
+
+            foreach (var employee in newEmployees)
+            {
+                Guid assignmentId = Guid.NewGuid();
+
+                var assignment = new TrainingAssignment
+                {
+                    TrainingAssignmentId = assignmentId,
+
+                    OrganizationId = organizationId,
+
+                    TrainingCourseId = courseId,
+
+                    AssignedUserId = employee.UserId,
+
+                    AssignedByUserId = assignedByUserId,
+
+                    AssignedAtUtc = assignedAtUtc,
+
+                    DueDateUtc = dueDateUtc,
+
+                    Status = "Assigned",
+
+                    // Create initial progress record
+                    Progress = new TrainingProgress
+                    {
+                        TrainingProgressId = Guid.NewGuid(),
+
+                        OrganizationId = organizationId,
+
+                        TrainingAssignmentId = assignmentId,
+
+                        ProgressPercentage = 0
+                    }
+                };
+
+                assignments.Add(assignment);
+
+                responseItems.Add(new TrainingAssignmentItemDto
+                {
+                    TrainingAssignmentId = assignmentId,
+
+                    AssignedUserId = employee.UserId,
+
+                    EmployeeName = employee.FullName,
+
+                    Email = employee.Email,
+
+                    AssignedAtUtc = assignedAtUtc,
+
+                    DueDateUtc = dueDateUtc,
+
+                    Status = "Assigned"
+                });
+            }
+
+            // 9. Save new assignments
+            await _repository.AddAssignmentsAsync(
+                assignments,
+                ct);
+
+            await _repository.SaveChangesAsync(ct);
+
+            // 10. Return assignment summary
+            return new TrainingAssignmentResultDto
+            {
+                TrainingCourseId = courseId,
+
+                CourseTitle = course.Title,
+
+                TotalEligibleEmployees = eligibleEmployees.Count,
+
+                NewlyAssignedCount = assignments.Count,
+
+                AlreadyAssignedCount =
+                    eligibleEmployees.Count -
+                    newEmployees.Count,
+
+                DueDateUtc = dueDateUtc,
+
+                Assignments = responseItems
+            };
+        }
+        // ==========================================
+        // 7. GET COURSE ASSIGNMENTS
+        // ==========================================
+
+        public async Task<List<TrainingAssignmentItemDto>?>
+            GetCourseAssignmentsAsync(
+                Guid courseId,
+                Guid organizationId,
+                CancellationToken ct = default)
+        {
+            // Verify course belongs to organization
+            var course = await _repository.GetCourseByIdAsync(
+                courseId,
+                organizationId,
+                ct);
+
+            if (course == null)
+                return null;
+
+            // Fetch employee assignments
+            var assignments = await _repository.GetCourseAssignmentsAsync(
+                courseId,
+                organizationId,
+                ct);
+
+            return assignments.Select(a => new TrainingAssignmentItemDto
+            {
+                TrainingAssignmentId = a.TrainingAssignmentId,
+
+                AssignedUserId = a.AssignedUserId,
+
+                EmployeeName = a.AssignedUser?.FullName ?? string.Empty,
+
+                Email = a.AssignedUser?.Email ?? string.Empty,
+
+                AssignedAtUtc = a.AssignedAtUtc,
+
+                DueDateUtc = a.DueDateUtc,
+
+                Status = a.Status
+
+            }).ToList();
+        }
+
+        // ==========================================
+        // TRAINING PROGRESS MANAGEMENT
+        // ==========================================
+
+        // Helper: Create Progress Record if Missing
+        private static TrainingProgress EnsureProgress(
+            TrainingAssignment assignment,
+            Guid organizationId)
+        {
+            if (assignment.Progress == null)
+            {
+                assignment.Progress = new TrainingProgress
+                {
+                    TrainingProgressId = Guid.NewGuid(),
+                    OrganizationId = organizationId,
+                    TrainingAssignmentId = assignment.TrainingAssignmentId,
+                    ProgressPercentage = 0
+                };
+            }
+
+            return assignment.Progress;
+        }
+
+
+        // Helper: Convert to Progress Response DTO
+        private static TrainingProgressResponseDto MapProgressResponse(
+            TrainingAssignment assignment)
+        {
+            return new TrainingProgressResponseDto
+            {
+                TrainingAssignmentId = assignment.TrainingAssignmentId,
+
+                TrainingCourseId = assignment.TrainingCourseId,
+
+                CourseTitle = assignment.TrainingCourse?.Title
+                    ?? string.Empty,
+
+                ProgressPercentage =
+                    assignment.Progress?.ProgressPercentage ?? 0,
+
+                Status = assignment.Status,
+
+                DueDateUtc = assignment.DueDateUtc,
+
+                StartedAtUtc = assignment.Progress?.StartedAtUtc,
+
+                LastActivityAtUtc = assignment.Progress?.LastActivityAtUtc,
+
+                CompletedAtUtc = assignment.Progress?.CompletedAtUtc
+            };
+        }
+
+
+        // 1. START TRAINING
+        public async Task<TrainingProgressResponseDto?> StartTrainingAsync(
+            Guid assignmentId,
+            Guid organizationId,
+            Guid userId,
+            CancellationToken ct = default)
+        {
+            var assignment =
+                await _repository.GetAssignmentForProgressAsync(
+                    assignmentId,
+                    organizationId,
+                    userId,
+                    ct);
+
+            if (assignment == null)
+                return null;
+
+            if (assignment.Status == "Completed")
+                throw new InvalidOperationException(
+                    "Training is already completed.");
+
+            if (assignment.Status != "Assigned" &&
+                assignment.Status != "InProgress" &&
+                assignment.Status != "Overdue")
+            {
+                throw new InvalidOperationException(
+                    "This training cannot be started in its current status.");
+            }
+
+            var progress = EnsureProgress(
+                assignment,
+                organizationId);
+
+            DateTime now = DateTime.UtcNow;
+
+            if (!progress.StartedAtUtc.HasValue)
+                progress.StartedAtUtc = now;
+
+            progress.LastActivityAtUtc = now;
+
+            assignment.Status =
+                assignment.DueDateUtc <= now
+                    ? "Overdue"
+                    : "InProgress";
+
+            await _repository.SaveChangesAsync(ct);
+
+            return MapProgressResponse(assignment);
+        }
+
+
+        // 2. UPDATE TRAINING PROGRESS
+        public async Task<TrainingProgressResponseDto?> UpdateProgressAsync(
+            Guid assignmentId,
+            UpdateTrainingProgressDto request,
+            Guid organizationId,
+            Guid userId,
+            CancellationToken ct = default)
+        {
+            if (request == null)
+                throw new ArgumentNullException(nameof(request));
+
+            if (request.ProgressPercentage < 1 ||
+                request.ProgressPercentage > 99)
+            {
+                throw new ArgumentException(
+                    "Progress must be between 1 and 99. Use Complete Training to reach 100%.");
+            }
+
+            var assignment =
+                await _repository.GetAssignmentForProgressAsync(
+                    assignmentId,
+                    organizationId,
+                    userId,
+                    ct);
+
+            if (assignment == null)
+                return null;
+
+            if (assignment.Status == "Completed")
+                throw new InvalidOperationException(
+                    "Completed training progress cannot be changed.");
+
+            var progress = assignment.Progress;
+
+            if (progress == null ||
+                !progress.StartedAtUtc.HasValue)
+            {
+                throw new InvalidOperationException(
+                    "Please start the training before updating progress.");
+            }
+
+            if (assignment.Status != "InProgress" &&
+                assignment.Status != "Overdue")
+            {
+                throw new InvalidOperationException(
+                    "Training is not in a valid progress state.");
+            }
+
+            if (request.ProgressPercentage < progress.ProgressPercentage)
+            {
+                throw new ArgumentException(
+                    "Training progress cannot be decreased.");
+            }
+
+            DateTime now = DateTime.UtcNow;
+
+            progress.ProgressPercentage = request.ProgressPercentage;
+            progress.LastActivityAtUtc = now;
+
+            assignment.Status =
+                assignment.DueDateUtc <= now
+                    ? "Overdue"
+                    : "InProgress";
+
+            await _repository.SaveChangesAsync(ct);
+
+            return MapProgressResponse(assignment);
+        }
+
+
+        // 3. COMPLETE TRAINING
+        public async Task<TrainingProgressResponseDto?> CompleteTrainingAsync(
+            Guid assignmentId,
+            Guid organizationId,
+            Guid userId,
+            CancellationToken ct = default)
+        {
+            var assignment =
+                await _repository.GetAssignmentForProgressAsync(
+                    assignmentId,
+                    organizationId,
+                    userId,
+                    ct);
+
+            if (assignment == null)
+                return null;
+
+            if (assignment.Status == "Completed")
+                return MapProgressResponse(assignment);
+
+            var progress = assignment.Progress;
+
+            if (progress == null ||
+                !progress.StartedAtUtc.HasValue)
+            {
+                throw new InvalidOperationException(
+                    "Please start the training before completing it.");
+            }
+
+            DateTime now = DateTime.UtcNow;
+
+            progress.ProgressPercentage = 100;
+            progress.CompletedAtUtc = now;
+            progress.LastActivityAtUtc = now;
+
+            assignment.Status = "Completed";
+            assignment.CompletedAtUtc = now;
+
+            await _repository.SaveChangesAsync(ct);
+
+            return MapProgressResponse(assignment);
+        }
+
+
+        // 4. GET MY TRAINING ASSIGNMENTS
+        public async Task<List<MyTrainingAssignmentDto>> GetMyAssignmentsAsync(
+            Guid organizationId,
+            Guid userId,
+            CancellationToken ct = default)
+        {
+            if (organizationId == Guid.Empty ||
+                userId == Guid.Empty)
+            {
+                throw new ArgumentException(
+                    "Invalid user or organization.");
+            }
+
+            var assignments =
+                await _repository.GetMyAssignmentsAsync(
+                    organizationId,
+                    userId,
+                    ct);
+
+            DateTime now = DateTime.UtcNow;
+
+            bool hasOverdueChanges = false;
+
+            // Automatically mark pending expired assignments as Overdue
+            foreach (var assignment in assignments)
+            {
+                if ((assignment.Status == "Assigned" ||
+                     assignment.Status == "InProgress") &&
+                    assignment.DueDateUtc <= now)
+                {
+                    assignment.Status = "Overdue";
+                    hasOverdueChanges = true;
+                }
+            }
+
+            if (hasOverdueChanges)
+                await _repository.SaveChangesAsync(ct);
+
+            return assignments.Select(a => new MyTrainingAssignmentDto
+            {
+                TrainingAssignmentId = a.TrainingAssignmentId,
+
+                TrainingCourseId = a.TrainingCourseId,
+
+                CourseTitle = a.TrainingCourse?.Title ?? string.Empty,
+
+                Topic = a.TrainingCourse?.Topic ?? string.Empty,
+
+                Description = a.TrainingCourse?.Description,
+
+                AssignedAtUtc = a.AssignedAtUtc,
+
+                DueDateUtc = a.DueDateUtc,
+
+                Status = a.Status,
+
+                ProgressPercentage =
+                    a.Progress?.ProgressPercentage ?? 0,
+
+                StartedAtUtc = a.Progress?.StartedAtUtc,
+
+                CompletedAtUtc = a.Progress?.CompletedAtUtc,
+
+                IsMandatory = a.TrainingCourse?.IsMandatory ?? false
+
+            }).ToList();
+        }
+
         // Convert Model into Response DTO
-        private static TrainingCourseResponseDto MapToResponse(
-            TrainingCourse course)
+        private static TrainingCourseResponseDto MapToResponse(TrainingCourse course)
         {
             return new TrainingCourseResponseDto
             {
