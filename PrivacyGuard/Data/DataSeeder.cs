@@ -90,6 +90,7 @@ namespace PrivacyGuard.Data
             // Existing DBs par bhi naye Multi-DB Connector permissions ensure karo
             EnsureConnectorPermissions(context);
             EnsureVendorPermissions(context);
+            EnsureTrainingPermissions(context);
 
             // Agar organization pehle se hai, toh aage ka data seed mat karo
             if (context.Organizations.Any()) return;
@@ -461,10 +462,10 @@ namespace PrivacyGuard.Data
         public static void EnsureConsentPublicPermissions(ApplicationDbContext context)
         {
             var wanted = new List<Permission>
-    {
-        new() { ModuleName = "Consent Management", ActionName = "Read Own Consents",        SystemName = "Consent.ReadPublic" },
-        new() { ModuleName = "Consent Management", ActionName = "Give or Withdraw Consent", SystemName = "Consent.CreatePublic" }
-    };
+        {
+            new() { ModuleName = "Consent Management", ActionName = "Read Own Consents",        SystemName = "Consent.ReadPublic" },
+            new() { ModuleName = "Consent Management", ActionName = "Give or Withdraw Consent", SystemName = "Consent.CreatePublic" }
+        };
 
             var wantedNames = wanted.Select(w => w.SystemName).ToList();
             var existing = context.Permissions
@@ -512,7 +513,6 @@ namespace PrivacyGuard.Data
 
             context.SaveChanges();
         }
-
         public static void EnsureVendorPermissions(ApplicationDbContext context)
         {
             var wanted = new List<Permission>
@@ -550,6 +550,89 @@ namespace PrivacyGuard.Data
             {
                 var have = context.RolePermissions
                     .Where(rp => rp.RoleId == roleId && permIds.Contains(rp.PermissionId))
+                    .Select(rp => rp.PermissionId)
+                    .ToHashSet();
+
+                foreach (var pid in permIds.Where(id => !have.Contains(id)))
+                {
+                    context.RolePermissions.Add(new RolePermission
+                    {
+                        Id = Guid.NewGuid(),
+                        RoleId = roleId,
+                        PermissionId = pid
+                    });
+                }
+            }
+            context.SaveChanges();
+        }
+        // ========================================
+        // PRIVACY TRAINING & AWARENESS PERMISSIONS
+        // ========================================
+
+        public static void EnsureTrainingPermissions(ApplicationDbContext context)
+        {
+            var wanted = new List<Permission>
+    {
+        new()
+        {
+            ModuleName = "Privacy Training & Awareness",
+            ActionName = "View Training Courses",
+            SystemName = "Training.View"
+        },
+        new()
+        {
+            ModuleName = "Privacy Training & Awareness",
+            ActionName = "Manage Training Courses",
+            SystemName = "Training.Manage"
+        }
+    };
+
+            // 1. Check existing permissions
+            var wantedNames = wanted
+                .Select(w => w.SystemName)
+                .ToList();
+
+            var existing = context.Permissions
+                .Where(p => wantedNames.Contains(p.SystemName))
+                .Select(p => p.SystemName)
+                .ToHashSet();
+
+            // 2. Add missing permissions
+            var toAdd = wanted
+                .Where(w => !existing.Contains(w.SystemName))
+                .ToList();
+
+            if (toAdd.Count > 0)
+            {
+                context.Permissions.AddRange(toAdd);
+                context.SaveChanges();
+            }
+
+            // 3. Get permission IDs
+            var permIds = context.Permissions
+                .Where(p => wantedNames.Contains(p.SystemName))
+                .Select(p => p.Id)
+                .ToList();
+
+            if (permIds.Count == 0)
+                return;
+
+            // 4. Get Admin and DPO roles
+            var adminRoleIds = context.Roles
+                .Where(r =>
+                    r.Name == "SuperAdmin" ||
+                    r.Name == "SystemAdmin" ||
+                    r.Name == "DPO")
+                .Select(r => r.Id)
+                .ToList();
+
+            // 5. Assign permissions without duplicates
+            foreach (var roleId in adminRoleIds)
+            {
+                var have = context.RolePermissions
+                    .Where(rp =>
+                        rp.RoleId == roleId &&
+                        permIds.Contains(rp.PermissionId))
                     .Select(rp => rp.PermissionId)
                     .ToHashSet();
 

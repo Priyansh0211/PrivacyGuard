@@ -17,12 +17,6 @@ namespace PrivacyGuard.Controllers
     public class ConsentController : ControllerBase
     {
         private readonly IConsentService _consentService;
-        private readonly PolicyDecisionService _policyDecisionService;
-        private readonly IAccessScopeService _scope;
-
-        public ConsentController(IConsentService consentService, IAccessScopeService scope , PolicyDecisionService policyDecisionService)
-        {
-            _consentService = consentService;
         private readonly IPolicyDecisionService _policyDecisionService;
         private readonly IAccessScopeService _scope;
 
@@ -205,7 +199,6 @@ namespace PrivacyGuard.Controllers
             var history = await _consentService.GetPurposeHistoryAsync(id, auth.orgId);
             return Ok(history);
         }
-
         // ================= POST & PUT APIs =================
 
         // Line 128: Customer (Consent.CreatePublic + Ownership check) + Admin (Consent.Manage)

@@ -207,6 +207,7 @@ builder.Services.AddHostedService<ReportCleanupBackgroundService>();
 builder.Services.AddScoped<IRuleAndActRepository, RuleAndActRepository>();
 builder.Services.AddScoped<IRuleAndActService, RuleAndActService>();
 
+
 // ---- Encryption keys for saved connection strings and identity keys ----
 // Without PersistKeysToFileSystem the keys live in a per-machine/per-container default location;
 // a redeploy or a new server then makes every saved data-source login undecryptable.
@@ -302,6 +303,13 @@ builder.Services.AddHostedService<WithdrawalOrchestrationBackgroundService>();
 builder.Services.AddScoped<IVendorGovernanceRepository, VendorGovernanceRepository>();
 builder.Services.AddScoped<IVendorGovernanceService, VendorGovernanceService>();
 builder.Services.AddHostedService<VendorContractAlertBackgroundService>();
+// ========================================
+// PRIVACY TRAINING & AWARENESS MANAGEMENT
+// ========================================
+
+builder.Services.AddScoped<ITrainingRepository, TrainingRepository>();
+
+builder.Services.AddScoped<ITrainingService, TrainingService>();
 
 // 5. Configure CORS
 var allowedOrigins = builder.Configuration

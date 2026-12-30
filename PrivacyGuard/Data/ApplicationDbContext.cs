@@ -316,16 +316,22 @@ namespace PrivacyGuard.Data
         public DbSet<VendorContract> VendorContracts { get; set; }
         public DbSet<VendorReview> VendorReviews { get; set; }
         public DbSet<VendorOffboarding> VendorOffboardings { get; set; }
-
+        // Privacy Training & Awareness Management
+        public DbSet<TrainingCourse> TrainingCourses { get; set; }
+        public DbSet<TrainingAssignment> TrainingAssignments { get; set; }
+        public DbSet<TrainingProgress> TrainingProgresses { get; set; }
+        public DbSet<TrainingQuiz> TrainingQuizzes { get; set; }
+        public DbSet<TrainingAttempt> TrainingAttempts { get; set; }
+        public DbSet<TrainingCertificate> TrainingCertificates { get; set; }
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
 
             modelBuilder.Entity<ConsentWithdrawalDispatch>()
-    .HasOne(d => d.DataSource)
-    .WithMany()
-    .HasForeignKey(d => d.DataSourceId)
-    .OnDelete(DeleteBehavior.Restrict);
+            .HasOne(d => d.DataSource)
+            .WithMany()
+            .HasForeignKey(d => d.DataSourceId)
+            .OnDelete(DeleteBehavior.Restrict);
 
             modelBuilder.Entity<RuleAndAct>()
                 .HasIndex(r => r.OrganizationId);
@@ -634,6 +640,215 @@ namespace PrivacyGuard.Data
 
             modelBuilder.Entity<VendorOffboarding>()
                 .HasIndex(vo => new { vo.OrganizationId, vo.DataProcessorId, vo.Status });
+
+            // ========================================
+            // PRIVACY TRAINING & AWARENESS MANAGEMENT
+            // ========================================
+
+            // 1. Training Course
+            modelBuilder.Entity<TrainingCourse>()
+                .HasOne<Organization>()
+                .WithMany()
+                .HasForeignKey(c => c.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingCourse>()
+                .HasOne(c => c.TargetRole)
+                .WithMany()
+                .HasForeignKey(c => c.TargetRoleId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingCourse>()
+                .HasOne(c => c.CreatedByUser)
+                .WithMany()
+                .HasForeignKey(c => c.CreatedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingCourse>()
+                .HasIndex(c => new
+                {
+                    c.OrganizationId,
+                    c.Title,
+                    c.Version
+                })
+                .IsUnique();
+
+            modelBuilder.Entity<TrainingCourse>()
+                .HasIndex(c => new
+                {
+                    c.OrganizationId,
+                    c.Status,
+                    c.IsMandatory
+                });
+
+
+            // 2. Training Assignment
+            modelBuilder.Entity<TrainingAssignment>()
+                .HasOne<Organization>()
+                .WithMany()
+                .HasForeignKey(a => a.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingAssignment>()
+                .HasOne(a => a.TrainingCourse)
+                .WithMany(c => c.Assignments)
+                .HasForeignKey(a => a.TrainingCourseId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingAssignment>()
+                .HasOne(a => a.AssignedUser)
+                .WithMany()
+                .HasForeignKey(a => a.AssignedUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingAssignment>()
+                .HasOne(a => a.AssignedByUser)
+                .WithMany()
+                .HasForeignKey(a => a.AssignedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingAssignment>()
+                .HasIndex(a => new
+                {
+                    a.OrganizationId,
+                    a.TrainingCourseId,
+                    a.AssignedUserId
+                })
+                .IsUnique();
+
+            modelBuilder.Entity<TrainingAssignment>()
+                .HasIndex(a => new
+                {
+                    a.OrganizationId,
+                    a.AssignedUserId,
+                    a.Status,
+                    a.DueDateUtc
+                });
+
+
+            // 3. Training Progress
+            modelBuilder.Entity<TrainingProgress>()
+                .HasOne<Organization>()
+                .WithMany()
+                .HasForeignKey(p => p.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingProgress>()
+                .HasOne(p => p.TrainingAssignment)
+                .WithOne(a => a.Progress)
+                .HasForeignKey<TrainingProgress>(p => p.TrainingAssignmentId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingProgress>()
+                .HasIndex(p => new
+                {
+                    p.OrganizationId,
+                    p.TrainingAssignmentId
+                })
+                .IsUnique();
+
+
+            // 4. Training Quiz
+            modelBuilder.Entity<TrainingQuiz>()
+                .HasOne<Organization>()
+                .WithMany()
+                .HasForeignKey(q => q.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingQuiz>()
+                .HasOne(q => q.TrainingCourse)
+                .WithMany(c => c.Quizzes)
+                .HasForeignKey(q => q.TrainingCourseId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingQuiz>()
+                .HasIndex(q => new
+                {
+                    q.OrganizationId,
+                    q.TrainingCourseId,
+                    q.IsActive
+                });
+
+
+            // 5. Training Attempt
+            modelBuilder.Entity<TrainingAttempt>()
+                .HasOne<Organization>()
+                .WithMany()
+                .HasForeignKey(a => a.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingAttempt>()
+                .HasOne(a => a.TrainingQuiz)
+                .WithMany(q => q.Attempts)
+                .HasForeignKey(a => a.TrainingQuizId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingAttempt>()
+                .HasOne(a => a.TrainingAssignment)
+                .WithMany()
+                .HasForeignKey(a => a.TrainingAssignmentId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingAttempt>()
+                .HasOne(a => a.User)
+                .WithMany()
+                .HasForeignKey(a => a.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingAttempt>()
+                .HasIndex(a => new
+                {
+                    a.OrganizationId,
+                    a.TrainingQuizId,
+                    a.TrainingAssignmentId,
+                    a.AttemptNumber
+                })
+                .IsUnique();
+
+            // 6. Training Certificate
+            modelBuilder.Entity<TrainingCertificate>()
+                .HasOne<Organization>()
+                .WithMany()
+                .HasForeignKey(c => c.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingCertificate>()
+                .HasOne(c => c.TrainingAssignment)
+                .WithMany()
+                .HasForeignKey(c => c.TrainingAssignmentId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingCertificate>()
+                .HasOne(c => c.TrainingCourse)
+                .WithMany()
+                .HasForeignKey(c => c.TrainingCourseId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingCertificate>()
+                .HasOne(c => c.User)
+                .WithMany()
+                .HasForeignKey(c => c.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TrainingCertificate>()
+                .HasIndex(c => c.TrainingAssignmentId)
+                .IsUnique();
+
+            modelBuilder.Entity<TrainingCertificate>()
+                .HasIndex(c => new
+                {
+                    c.OrganizationId,
+                    c.CertificateNumber
+                })
+                .IsUnique();
+
+            modelBuilder.Entity<TrainingCertificate>()
+                .HasIndex(c => new
+                {
+                    c.OrganizationId,
+                    c.VerificationCode
+                })
+                .IsUnique();
 
         }
 
