@@ -3,7 +3,6 @@ using Microsoft.AspNetCore.Mvc;
 using PrivacyGuard.DTOs;
 using PrivacyGuard.Filters;
 using PrivacyGuard.Interfaces.Services;
-using PrivacyGuard.Services;
 using PrivacyGuard.Models;
 using System;
 using System.Linq;
@@ -18,12 +17,14 @@ namespace PrivacyGuard.Controllers
     public class ConsentController : ControllerBase
     {
         private readonly IConsentService _consentService;
-        private readonly PolicyDecisionService _policyDecisionService;
+        private readonly IPolicyDecisionService _policyDecisionService;
         private readonly IAccessScopeService _scope;
 
-        public ConsentController(IConsentService consentService, IAccessScopeService scope , PolicyDecisionService policyDecisionService)
+        public ConsentController(IConsentService consentService, IPolicyDecisionService policyDecisionService,
+            IAccessScopeService scope)
         {
             _consentService = consentService;
+            _policyDecisionService = policyDecisionService;
             _scope = scope;
             _policyDecisionService = policyDecisionService;
         }
@@ -198,7 +199,6 @@ namespace PrivacyGuard.Controllers
             var history = await _consentService.GetPurposeHistoryAsync(id, auth.orgId);
             return Ok(history);
         }
-
         // ================= POST & PUT APIs =================
 
         // Line 128: Customer (Consent.CreatePublic + Ownership check) + Admin (Consent.Manage)
